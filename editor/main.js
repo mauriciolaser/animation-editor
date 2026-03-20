@@ -2,6 +2,7 @@ export const CANVAS_WIDTH = 1920;
 export const CANVAS_HEIGHT = 1080;
 export const CANVAS_ASPECT = '16:9';
 
+const DOCUMENT_VERSION = 2;
 const MIN_SIZE = 10;
 const DEFAULT_GRID = 10;
 const HANDLE_SIZE = 10;
@@ -10,37 +11,196 @@ const DEFAULT_INSTANCE = {
   height: 160,
   x: 120,
   y: 120,
+  rotation: 0,
   z: 0,
   color: '#e8bf52',
   notes: '',
 };
 
-export function createBlankDocument() {
-  return {
-    version: 1,
-    canvas: {
-      width: CANVAS_WIDTH,
-      height: CANVAS_HEIGHT,
-      aspect: CANVAS_ASPECT,
-    },
-    instances: [],
-  };
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
 }
 
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
-export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = {}) {
+function toInt(value, fallback = 0) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.round(numeric) : fallback;
+}
+
+function padId(value) {
+  return String(value).padStart(3, '0');
+}
+
+function resolveLocale(object, path, fallback = '') {
+  const value = String(path || '')
+    .split('.')
+    .reduce((acc, key) => (acc && Object.prototype.hasOwnProperty.call(acc, key) ? acc[key] : undefined), object);
+  return typeof value === 'string' ? value : fallback;
+}
+
+function sequenceName(index, ui = {}) {
+  return `${resolveLocale(ui, 'sequencePrefix', 'Sequence')} ${padId(index)}`;
+}
+
+function frameName(index, ui = {}) {
+  return `${resolveLocale(ui, 'framePrefix', 'Frame')} ${padId(index)}`;
+}
+
+function instanceLabel(index, ui = {}) {
+  return `${resolveLocale(ui, 'instancePrefix', 'Instance')} ${padId(index)}`;
+}
+
+function duplicateName(name, ui = {}) {
+  return `${name} ${resolveLocale(ui, 'copySuffix', 'Copy')}`.trim();
+}
+
+function makeFrame(index = 1, ui = {}) {
+  return { id: `frame_${padId(index)}`, name: frameName(index, ui), instances: [] };
+}
+
+function makeSequence(index = 1, ui = {}) {
+  return { id: `sequence_${padId(index)}`, name: sequenceName(index, ui), frames: [makeFrame(1, ui)] };
+}
+
+export function createBlankDocument(ui = {}) {
+  return {
+    version: DOCUMENT_VERSION,
+    canvas: { width: CANVAS_WIDTH, height: CANVAS_HEIGHT, aspect: CANVAS_ASPECT },
+    sequences: [makeSequence(1, ui)],
+  };
+}
+
+function sanitizeInstance(instance, index) {
+  const item = instance && typeof instance === 'object' ? instance : {};
+  const id = String(item.id || `instance_${padId(index + 1)}`);
+  const width = clamp(toInt(item.width, DEFAULT_INSTANCE.width), MIN_SIZE, CANVAS_WIDTH);
+  const height = clamp(toInt(item.height, DEFAULT_INSTANCE.height), MIN_SIZE, CANVAS_HEIGHT);
+  const x = clamp(toInt(item.x, DEFAULT_INSTANCE.x), 0, CANVAS_WIDTH - width);
+  const y = clamp(toInt(item.y, DEFAULT_INSTANCE.y), 0, CANVAS_HEIGHT - height);
+  return {
+    id,
+    label: String(item.label || id),
+    notes: String(item.notes || ''),
+    x,
+    y,
+    width,
+    height,
+    rotation: toInt(item.rotation, 0),
+    z: toInt(item.z, 0),
+    color: String(item.color || DEFAULT_INSTANCE.color),
+    _order: index + 1,
+  };
+}
+
+function normalizeFrame(frame, index, ui = {}) {
+  const item = frame && typeof frame === 'object' ? frame : {};
+  const instances = Array.isArray(item.instances) ? item.instances.map(sanitizeInstance) : [];
+  return {
+    id: String(item.id || `frame_${padId(index + 1)}`),
+    name: String(item.name || frameName(index + 1, ui)),
+    instances,
+  };
+}
+
+function normalizeSequence(sequence, index, ui = {}) {
+  const item = sequence && typeof sequence === 'object' ? sequence : {};
+  const incomingFrames = Array.isArray(item.frames) && item.frames.length ? item.frames : [makeFrame(index + 1, ui)];
+  return {
+    id: String(item.id || `sequence_${padId(index + 1)}`),
+    name: String(item.name || sequenceName(index + 1, ui)),
+    frames: incomingFrames.map((frame, frameIndex) => normalizeFrame(frame, frameIndex, ui)),
+  };
+}
+
+function migrateLegacyDocument(doc, ui = {}) {
+  const base = createBlankDocument(ui);
+  base.sequences[0].frames[0].instances = Array.isArray(doc?.instances) ? doc.instances.map(sanitizeInstance) : [];
+  return base;
+}
+
+export function normalizeAnimationDocument(doc, ui = {}) {
+  const incoming = doc && typeof doc === 'object' ? doc : {};
+  if (Array.isArray(incoming.instances) && !Array.isArray(incoming.sequences)) {
+    return migrateLegacyDocument(incoming, ui);
+  }
+
+  const sequences = Array.isArray(incoming.sequences) && incoming.sequences.length
+    ? incoming.sequences.map((sequence, index) => normalizeSequence(sequence, index, ui))
+    : createBlankDocument(ui).sequences;
+
+  return {
+    version: DOCUMENT_VERSION,
+    canvas: { width: CANVAS_WIDTH, height: CANVAS_HEIGHT, aspect: CANVAS_ASPECT },
+    sequences,
+  };
+}
+
+function getCenter(instance) {
+  return { x: instance.x + instance.width / 2, y: instance.y + instance.height / 2 };
+}
+
+function rotatePoint(point, center, angle) {
+  const dx = point.x - center.x;
+  const dy = point.y - center.y;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return { x: center.x + dx * cos - dy * sin, y: center.y + dx * sin + dy * cos };
+}
+
+function getCorners(instance) {
+  const center = getCenter(instance);
+  const angle = (instance.rotation || 0) * Math.PI / 180;
+  return [
+    { x: instance.x, y: instance.y },
+    { x: instance.x + instance.width, y: instance.y },
+    { x: instance.x + instance.width, y: instance.y + instance.height },
+    { x: instance.x, y: instance.y + instance.height },
+  ].map((point) => rotatePoint(point, center, angle));
+}
+
+function getBounds(instance) {
+  const corners = getCorners(instance);
+  const xs = corners.map((point) => point.x);
+  const ys = corners.map((point) => point.y);
+  return {
+    minX: Math.min(...xs),
+    minY: Math.min(...ys),
+    maxX: Math.max(...xs),
+    maxY: Math.max(...ys),
+  };
+}
+
+function angleFromCenter(point, center) {
+  return Math.atan2(point.y - center.y, point.x - center.x);
+}
+
+export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   const canvas = document.getElementById('editorCanvas');
   const ctx = canvas.getContext('2d');
   const gridInput = document.getElementById('gridInput');
   const createBtn = document.getElementById('createBtn');
   const deleteBtn = document.getElementById('deleteBtn');
   const importBtn = document.getElementById('importBtn');
+  const importTextBtn = document.getElementById('importTextBtn');
   const importFileInput = document.getElementById('importFileInput');
   const exportBtn = document.getElementById('exportBtn');
   const copyBtn = document.getElementById('copyBtn');
+  const createSequenceBtn = document.getElementById('createSequenceBtn');
+  const duplicateSequenceBtn = document.getElementById('duplicateSequenceBtn');
+  const deleteSequenceBtn = document.getElementById('deleteSequenceBtn');
+  const moveSequenceUpBtn = document.getElementById('moveSequenceUpBtn');
+  const moveSequenceDownBtn = document.getElementById('moveSequenceDownBtn');
+  const createFrameBtn = document.getElementById('createFrameBtn');
+  const duplicateFrameBtn = document.getElementById('duplicateFrameBtn');
+  const deleteFrameBtn = document.getElementById('deleteFrameBtn');
+  const moveFrameUpBtn = document.getElementById('moveFrameUpBtn');
+  const moveFrameDownBtn = document.getElementById('moveFrameDownBtn');
+  const sortAscBtn = document.getElementById('sortAscBtn');
+  const sequenceList = document.getElementById('sequenceList');
+  const frameList = document.getElementById('frameList');
   const statusText = document.getElementById('statusText');
   const selectionInfo = document.getElementById('selectionInfo');
   const labelInput = document.getElementById('labelInput');
@@ -49,44 +209,43 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
   const yInput = document.getElementById('yInput');
   const widthInput = document.getElementById('widthInput');
   const heightInput = document.getElementById('heightInput');
+  const rotationInput = document.getElementById('rotationInput');
   const zInput = document.getElementById('zInput');
   const colorInput = document.getElementById('colorInput');
   const bringForwardBtn = document.getElementById('bringForwardBtn');
   const sendBackwardBtn = document.getElementById('sendBackwardBtn');
   const layerList = document.getElementById('layerList');
-  const sortAscBtn = document.getElementById('sortAscBtn');
+  const canvasMeta = document.getElementById('canvasMeta');
+  const sequenceMeta = document.getElementById('sequenceMeta');
+  const frameMeta = document.getElementById('frameMeta');
   const instanceCountMeta = document.getElementById('instanceCountMeta');
   const selectionMeta = document.getElementById('selectionMeta');
-  const canvasMeta = document.getElementById('canvasMeta');
-  const homeBtn = document.getElementById('homeBtn');
+  const importTextModal = document.getElementById('importTextModal');
+  const importTextArea = document.getElementById('importTextArea');
+  const importTextConfirmBtn = document.getElementById('importTextConfirmBtn');
+  const importTextCancelBtn = document.getElementById('importTextCancelBtn');
 
   let ui = initialUi;
-
   const state = {
     grid: Number(gridInput?.value) || DEFAULT_GRID,
-    document: createBlankDocument(),
+    document: createBlankDocument(initialUi),
+    selectedSequenceId: 'sequence_001',
+    selectedFrameId: 'frame_001',
     selectedId: null,
     drag: null,
-    nextId: 1,
+    nextIds: { sequence: 2, frame: 2, instance: 1 },
   };
-
-  function setStatus(text) {
-    statusText.textContent = text;
-  }
-
-  function resolvePath(object, path) {
-    return path.split('.').reduce((acc, key) => (
-      acc && Object.prototype.hasOwnProperty.call(acc, key) ? acc[key] : undefined
-    ), object);
-  }
 
   function fmt(template, values = {}) {
     return String(template || '').replace(/\{(\w+)\}/g, (_, key) => (values[key] ?? ''));
   }
 
   function tr(path, fallback = '') {
-    const value = resolvePath(ui, path);
-    return typeof value === 'string' ? value : fallback;
+    return resolveLocale(ui, path, fallback);
+  }
+
+  function setStatus(text) {
+    statusText.textContent = text;
   }
 
   function setLocale(nextUi) {
@@ -99,36 +258,120 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
   }
 
   function snap(value) {
-    const grid = getGridSize();
-    return Math.round(value / grid) * grid;
+    return Math.round(value / getGridSize()) * getGridSize();
   }
 
   function getCanvasScale() {
     return canvas.width / CANVAS_WIDTH;
   }
 
+  function getSelectedSequence() {
+    return state.document.sequences.find((sequence) => sequence.id === state.selectedSequenceId) || null;
+  }
+
+  function getSelectedFrame() {
+    const sequence = getSelectedSequence();
+    return sequence?.frames.find((frame) => frame.id === state.selectedFrameId) || null;
+  }
+
+  function getCurrentInstances() {
+    return getSelectedFrame()?.instances || [];
+  }
+
+  function getSelectedInstance() {
+    return getCurrentInstances().find((instance) => instance.id === state.selectedId) || null;
+  }
+
   function getSortedInstancesAsc() {
-    return [...state.document.instances].sort((a, b) => {
+    return [...getCurrentInstances()].sort((a, b) => {
       if (a.z !== b.z) return a.z - b.z;
       return a._order - b._order;
     });
   }
 
-  function getLayerListOrder() {
-    return [...getSortedInstancesAsc()].reverse();
+  function updateNextIds() {
+    let maxSequence = 0;
+    let maxFrame = 0;
+    let maxInstance = 0;
+
+    state.document.sequences.forEach((sequence) => {
+      const sequenceMatch = /sequence_(\d+)/.exec(sequence.id);
+      if (sequenceMatch) maxSequence = Math.max(maxSequence, Number(sequenceMatch[1]));
+
+      sequence.frames.forEach((frame) => {
+        const frameMatch = /frame_(\d+)/.exec(frame.id);
+        if (frameMatch) maxFrame = Math.max(maxFrame, Number(frameMatch[1]));
+
+        frame.instances.forEach((instance) => {
+          const instanceMatch = /instance_(\d+)/.exec(instance.id);
+          if (instanceMatch) maxInstance = Math.max(maxInstance, Number(instanceMatch[1]));
+        });
+      });
+    });
+
+    state.nextIds = {
+      sequence: maxSequence + 1,
+      frame: maxFrame + 1,
+      instance: maxInstance + 1,
+    };
   }
 
-  function getSelectedInstance() {
-    return state.document.instances.find((instance) => instance.id === state.selectedId) || null;
+  function exportFrame(frame) {
+    return {
+      id: frame.id,
+      name: frame.name,
+      instances: [...frame.instances]
+        .sort((a, b) => {
+          if (a.z !== b.z) return a.z - b.z;
+          return a._order - b._order;
+        })
+        .map(({ _order, ...instance }) => ({ ...instance })),
+    };
   }
 
-  function updateNextIdSeed() {
-    const maxId = state.document.instances.reduce((max, instance) => {
-      const match = /instance_(\d+)/.exec(instance.id);
-      if (!match) return max;
-      return Math.max(max, Number(match[1]));
-    }, 0);
-    state.nextId = maxId + 1;
+  function exportDocument() {
+    return {
+      version: DOCUMENT_VERSION,
+      canvas: { width: CANVAS_WIDTH, height: CANVAS_HEIGHT, aspect: CANVAS_ASPECT },
+      sequences: state.document.sequences.map((sequence) => ({
+        id: sequence.id,
+        name: sequence.name,
+        frames: sequence.frames.map(exportFrame),
+      })),
+    };
+  }
+
+  function emitChange() {
+    if (typeof onDocumentChange === 'function') {
+      onDocumentChange(exportDocument());
+    }
+  }
+
+  function selectSequence(sequenceId) {
+    const sequence = state.document.sequences.find((item) => item.id === sequenceId);
+    if (!sequence) return;
+    state.selectedSequenceId = sequence.id;
+    state.selectedFrameId = sequence.frames[0]?.id || null;
+    state.selectedId = sequence.frames[0]?.instances[0]?.id || null;
+  }
+
+  function selectFrame(frameId) {
+    const frame = getSelectedSequence()?.frames.find((item) => item.id === frameId);
+    if (!frame) return;
+    state.selectedFrameId = frame.id;
+    state.selectedId = frame.instances[0]?.id || null;
+  }
+
+  function openImportTextModal() {
+    importTextArea.value = '';
+    importTextModal.classList.remove('is-hidden');
+    importTextModal.setAttribute('aria-hidden', 'false');
+    importTextArea.focus();
+  }
+
+  function closeImportTextModal() {
+    importTextModal.classList.add('is-hidden');
+    importTextModal.setAttribute('aria-hidden', 'true');
   }
 
   function drawGrid(scale) {
@@ -162,18 +405,16 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
     ctx.restore();
   }
 
-  function drawHandles(x, y, width, height) {
+  function drawHandles(instance, scale) {
     const half = HANDLE_SIZE / 2;
-    const handles = [
-      { x, y },
-      { x: x + width, y },
-      { x, y: y + height },
-      { x: x + width, y: y + height },
-    ];
+    const handles = getCorners(instance).map((corner) => ({
+      x: corner.x * scale,
+      y: corner.y * scale,
+    }));
 
     ctx.save();
-    ctx.fillStyle = 'rgba(60, 130, 246, 0.95)';
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.2)';
+    ctx.fillStyle = 'rgba(232, 191, 82, 0.98)';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
     ctx.lineWidth = 1;
     handles.forEach((handle) => {
       ctx.beginPath();
@@ -184,27 +425,49 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
     ctx.restore();
   }
 
+  function drawSelectionBox(instance, scale) {
+    const corners = getCorners(instance).map((corner) => ({
+      x: corner.x * scale,
+      y: corner.y * scale,
+    }));
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(60, 130, 246, 0.95)';
+    ctx.setLineDash([8, 5]);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(corners[0].x, corners[0].y);
+    corners.slice(1).forEach((corner) => ctx.lineTo(corner.x, corner.y));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+
+    drawHandles(instance, scale);
+  }
+
   function drawInstance(instance, isSelected, scale) {
-    const x = instance.x * scale;
-    const y = instance.y * scale;
+    const center = getCenter(instance);
     const width = instance.width * scale;
     const height = instance.height * scale;
+    const angle = (instance.rotation || 0) * Math.PI / 180;
+
     ctx.save();
+    ctx.translate(center.x * scale, center.y * scale);
+    ctx.rotate(angle);
     ctx.fillStyle = instance.color || DEFAULT_INSTANCE.color;
     ctx.strokeStyle = isSelected ? 'rgba(60, 130, 246, 0.95)' : 'rgba(0, 0, 0, 0.42)';
     ctx.lineWidth = isSelected ? 2 : 1;
-    ctx.fillRect(x, y, width, height);
-    ctx.strokeRect(x, y, width, height);
-
+    ctx.fillRect(-width / 2, -height / 2, width, height);
+    ctx.strokeRect(-width / 2, -height / 2, width, height);
     ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
     ctx.font = `${Math.max(12, 14 * scale)}px sans-serif`;
-    ctx.fillText(instance.label || instance.id, x + 8, y + 20);
-    ctx.fillText(`#${instance.z}`, x + 8, y + Math.min(height - 8, 38));
+    ctx.fillText(instance.label || instance.id, -width / 2 + 8, -height / 2 + 20);
+    ctx.fillText(`#${instance.z} · ${instance.rotation || 0}deg`, -width / 2 + 8, Math.min(height / 2 - 10, -height / 2 + 38));
+    ctx.restore();
 
     if (isSelected) {
-      drawHandles(x, y, width, height);
+      drawSelectionBox(instance, scale);
     }
-    ctx.restore();
   }
 
   function draw() {
@@ -212,9 +475,7 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
     const scale = getCanvasScale();
     drawGrid(scale);
     drawCanvasFrame(scale);
-
-    const sorted = getSortedInstancesAsc();
-    sorted.forEach((instance) => {
+    getSortedInstancesAsc().forEach((instance) => {
       drawInstance(instance, instance.id === state.selectedId, scale);
     });
   }
@@ -222,7 +483,7 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
   function resizeCanvas() {
     const wrapper = canvas.parentElement;
     const maxWidth = Math.max(320, wrapper.clientWidth - 28);
-    const maxHeight = Math.max(240, window.innerHeight - 280);
+    const maxHeight = Math.max(240, window.innerHeight - 320);
     const scale = Math.min(maxWidth / CANVAS_WIDTH, maxHeight / CANVAS_HEIGHT, 1);
     canvas.width = Math.round(CANVAS_WIDTH * scale);
     canvas.height = Math.round(CANVAS_HEIGHT * scale);
@@ -232,37 +493,27 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
   }
 
   function updateMeta() {
-    canvasMeta.textContent = `${tr('editor.meta.canvasPrefix', 'Canvas:')} ${CANVAS_WIDTH} x ${CANVAS_HEIGHT}`;
-    instanceCountMeta.textContent = `${tr('editor.meta.instancePrefix', 'Instances:')} ${state.document.instances.length}`;
+    const sequence = getSelectedSequence();
+    const frame = getSelectedFrame();
     const selected = getSelectedInstance();
-    selectionMeta.textContent = selected
-      ? `${tr('editor.meta.selectedPrefix', 'Selected:')} ${selected.label || selected.id}`
-      : tr('editor.meta.selectedNone', 'Selected: none');
-  }
 
-  function setInputsDisabled(disabled) {
-    [
-      labelInput,
-      notesInput,
-      xInput,
-      yInput,
-      widthInput,
-      heightInput,
-      zInput,
-      colorInput,
-      deleteBtn,
-      bringForwardBtn,
-      sendBackwardBtn,
-    ].forEach((element) => {
-      element.disabled = disabled;
-    });
+    canvasMeta.textContent = `${tr('meta.canvasPrefix', 'Canvas:')} ${CANVAS_WIDTH} x ${CANVAS_HEIGHT}`;
+    sequenceMeta.textContent = sequence
+      ? `${tr('meta.sequencePrefix', 'Sequence:')} ${sequence.name}`
+      : tr('meta.sequenceNone', 'Sequence: none');
+    frameMeta.textContent = frame
+      ? `${tr('meta.framePrefix', 'Frame:')} ${frame.name}`
+      : tr('meta.frameNone', 'Frame: none');
+    instanceCountMeta.textContent = `${tr('meta.instancePrefix', 'Instances:')} ${getCurrentInstances().length}`;
+    selectionMeta.textContent = selected
+      ? `${tr('meta.selectedPrefix', 'Selected:')} ${selected.label || selected.id}`
+      : tr('meta.selectedNone', 'Selected: none');
   }
 
   function summarizeNotes(notes) {
     const clean = String(notes || '').replace(/\s+/g, ' ').trim();
     if (!clean) return '-';
-    if (clean.length <= 60) return clean;
-    return `${clean.slice(0, 57)}...`;
+    return clean.length <= 60 ? clean : `${clean.slice(0, 57)}...`;
   }
 
   function updateSelectionInfo() {
@@ -277,19 +528,38 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
         selected.y,
         selected.width,
         selected.height,
+        selected.rotation || 0,
         selected.z,
       ]
-      : ['-', '-', '-', '-', '-', '-', '-', '-', '-'];
+      : ['-', '-', '-', '-', '-', '-', '-', '-', '-', '-'];
     const cells = selectionInfo.querySelectorAll('div');
     for (let index = 0; index < cells.length; index += 2) {
       cells[index + 1].textContent = String(values[index / 2] ?? '-');
     }
   }
 
+  function setInputsDisabled(disabled) {
+    [
+      labelInput,
+      notesInput,
+      xInput,
+      yInput,
+      widthInput,
+      heightInput,
+      rotationInput,
+      zInput,
+      colorInput,
+      deleteBtn,
+      bringForwardBtn,
+      sendBackwardBtn,
+    ].forEach((element) => {
+      element.disabled = disabled;
+    });
+  }
+
   function updatePropertyInputs() {
     const selected = getSelectedInstance();
-    const disabled = !selected;
-    setInputsDisabled(disabled);
+    setInputsDisabled(!selected);
 
     if (!selected) {
       labelInput.value = '';
@@ -298,6 +568,7 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
       yInput.value = '';
       widthInput.value = '';
       heightInput.value = '';
+      rotationInput.value = '';
       zInput.value = '';
       colorInput.value = DEFAULT_INSTANCE.color;
       return;
@@ -309,17 +580,74 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
     yInput.value = String(selected.y);
     widthInput.value = String(selected.width);
     heightInput.value = String(selected.height);
+    rotationInput.value = String(selected.rotation || 0);
     zInput.value = String(selected.z);
     colorInput.value = selected.color || DEFAULT_INSTANCE.color;
   }
 
+  function renderSequenceList() {
+    sequenceList.innerHTML = '';
+    state.document.sequences.forEach((sequence) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = `timeline-item${sequence.id === state.selectedSequenceId ? ' is-selected' : ''}`;
+
+      const title = document.createElement('div');
+      title.className = 'timeline-title';
+      title.textContent = sequence.name;
+
+      const subtitle = document.createElement('div');
+      subtitle.className = 'timeline-subtitle';
+      subtitle.textContent = fmt(tr('sequenceSummary', '{count} frames'), { count: sequence.frames.length });
+
+      item.appendChild(title);
+      item.appendChild(subtitle);
+      item.addEventListener('click', () => {
+        selectSequence(sequence.id);
+        setStatus(fmt(tr('status.sequenceSelected', 'Sequence selected: {name}'), { name: sequence.name }));
+        syncUi();
+      });
+      sequenceList.appendChild(item);
+    });
+  }
+
+  function renderFrameList() {
+    frameList.innerHTML = '';
+    const frames = getSelectedSequence()?.frames || [];
+    frames.forEach((frame, index) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = `timeline-item${frame.id === state.selectedFrameId ? ' is-selected' : ''}`;
+
+      const title = document.createElement('div');
+      title.className = 'timeline-title';
+      title.textContent = frame.name;
+
+      const subtitle = document.createElement('div');
+      subtitle.className = 'timeline-subtitle';
+      subtitle.textContent = fmt(tr('frameSummary', 'Index {index} · {count} instances'), {
+        index: index + 1,
+        count: frame.instances.length,
+      });
+
+      item.appendChild(title);
+      item.appendChild(subtitle);
+      item.addEventListener('click', () => {
+        selectFrame(frame.id);
+        setStatus(fmt(tr('status.frameSelected', 'Frame selected: {name}'), { name: frame.name }));
+        syncUi();
+      });
+      frameList.appendChild(item);
+    });
+  }
+
   function renderLayerList() {
     layerList.innerHTML = '';
-    const instances = getLayerListOrder();
-    if (instances.length === 0) {
+    const instances = [...getSortedInstancesAsc()].reverse();
+    if (!instances.length) {
       const empty = document.createElement('div');
       empty.className = 'hint';
-      empty.textContent = tr('editor.layers.empty', 'There are no instances yet. Create one to get started.');
+      empty.textContent = tr('layers.empty', 'There are no instances yet. Create one to get started.');
       layerList.appendChild(empty);
       return;
     }
@@ -328,7 +656,6 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
       const item = document.createElement('button');
       item.type = 'button';
       item.className = `layer-item${instance.id === state.selectedId ? ' is-selected' : ''}`;
-      item.dataset.instanceId = instance.id;
 
       const main = document.createElement('div');
       main.className = 'layer-main';
@@ -339,7 +666,7 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
 
       const subtitle = document.createElement('div');
       subtitle.className = 'layer-subtitle';
-      subtitle.textContent = `${instance.id} · ${instance.width}x${instance.height} · (${instance.x}, ${instance.y})`;
+      subtitle.textContent = `${instance.id} · (${instance.x}, ${instance.y}) · ${instance.width}x${instance.height}`;
 
       const badge = document.createElement('span');
       badge.className = 'badge layer-badge';
@@ -351,19 +678,17 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
       const badgeText = document.createElement('span');
       badgeText.textContent = `z ${instance.z}`;
 
-      main.appendChild(title);
-      main.appendChild(subtitle);
       badge.appendChild(colorChip);
       badge.appendChild(badgeText);
+      main.appendChild(title);
+      main.appendChild(subtitle);
       item.appendChild(main);
       item.appendChild(badge);
-
       item.addEventListener('click', () => {
         state.selectedId = instance.id;
-        setStatus(fmt(tr('editor.status.selected', 'Selected {id}'), { id: instance.id }));
+        setStatus(fmt(tr('status.selected', 'Selected {id}'), { id: instance.id }));
         syncUi();
       });
-
       layerList.appendChild(item);
     });
   }
@@ -372,34 +697,25 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
     updateMeta();
     updateSelectionInfo();
     updatePropertyInputs();
+    renderSequenceList();
+    renderFrameList();
     renderLayerList();
     draw();
   }
 
   function getMousePos(event) {
     const rect = canvas.getBoundingClientRect();
-    return {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top,
-    };
-  }
-
-  function hitTestRect(instance, mouse, scale) {
-    const x = instance.x * scale;
-    const y = instance.y * scale;
-    const width = instance.width * scale;
-    const height = instance.height * scale;
-    return mouse.x >= x && mouse.x <= x + width && mouse.y >= y && mouse.y <= y + height;
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
   function hitTestHandle(instance, mouse, scale) {
     const half = HANDLE_SIZE / 2;
-    const handles = [
-      { name: 'nw', x: instance.x * scale, y: instance.y * scale },
-      { name: 'ne', x: (instance.x + instance.width) * scale, y: instance.y * scale },
-      { name: 'sw', x: instance.x * scale, y: (instance.y + instance.height) * scale },
-      { name: 'se', x: (instance.x + instance.width) * scale, y: (instance.y + instance.height) * scale },
-    ];
+    const handleNames = ['nw', 'ne', 'se', 'sw'];
+    const handles = getCorners(instance).map((corner, index) => ({
+      name: handleNames[index],
+      x: corner.x * scale,
+      y: corner.y * scale,
+    }));
 
     return handles.find((handle) => (
       mouse.x >= handle.x - half &&
@@ -409,18 +725,28 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
     )) || null;
   }
 
+  function hitTestRect(instance, mouse, scale) {
+    const point = { x: mouse.x / scale, y: mouse.y / scale };
+    const center = getCenter(instance);
+    const local = rotatePoint(point, center, -((instance.rotation || 0) * Math.PI / 180));
+    return (
+      local.x >= instance.x &&
+      local.x <= instance.x + instance.width &&
+      local.y >= instance.y &&
+      local.y <= instance.y + instance.height
+    );
+  }
+
   function findTopmostInstanceAt(mouse) {
     const scale = getCanvasScale();
-    const sortedDesc = [...getSortedInstancesAsc()].reverse();
+    const sorted = [...getSortedInstancesAsc()].reverse();
 
-    for (const instance of sortedDesc) {
+    for (const instance of sorted) {
       const handle = hitTestHandle(instance, mouse, scale);
-      if (handle) {
-        return { instance, mode: 'resize', handle: handle.name };
-      }
+      if (handle) return { instance, mode: 'rotate', handle: handle.name };
     }
 
-    for (const instance of sortedDesc) {
+    for (const instance of sorted) {
       if (hitTestRect(instance, mouse, scale)) {
         return { instance, mode: 'move', handle: null };
       }
@@ -431,75 +757,39 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
 
   function startDrag(instance, mode, handle, mouse) {
     state.drag = {
-      instance,
+      instanceId: instance.id,
       mode,
       handle,
       startMouse: mouse,
-      startRect: {
-        x: instance.x,
-        y: instance.y,
-        width: instance.width,
-        height: instance.height,
-      },
+      startRect: { x: instance.x, y: instance.y, width: instance.width, height: instance.height },
+      startRotation: instance.rotation || 0,
+      startAngle: angleFromCenter(
+        { x: mouse.x / getCanvasScale(), y: mouse.y / getCanvasScale() },
+        getCenter(instance),
+      ),
       scale: getCanvasScale(),
     };
   }
 
   function updateDrag(mouse) {
     if (!state.drag) return;
+    const instance = getSelectedInstance();
+    if (!instance) return;
 
-    const { instance, startMouse, startRect, mode, handle, scale } = state.drag;
+    const { startMouse, startRect, mode, handle, scale, startRotation, startAngle } = state.drag;
     const deltaX = (mouse.x - startMouse.x) / scale;
     const deltaY = (mouse.y - startMouse.y) / scale;
 
     if (mode === 'move') {
-      const nextX = clamp(snap(startRect.x + deltaX), 0, CANVAS_WIDTH - instance.width);
-      const nextY = clamp(snap(startRect.y + deltaY), 0, CANVAS_HEIGHT - instance.height);
-      instance.x = nextX;
-      instance.y = nextY;
+      instance.x = clamp(snap(startRect.x + deltaX), 0, CANVAS_WIDTH - instance.width);
+      instance.y = clamp(snap(startRect.y + deltaY), 0, CANVAS_HEIGHT - instance.height);
     }
 
-    if (mode === 'resize') {
-      let nextX = startRect.x;
-      let nextY = startRect.y;
-      let nextWidth = startRect.width;
-      let nextHeight = startRect.height;
-
-      if (handle === 'nw') {
-        nextX = snap(startRect.x + deltaX);
-        nextY = snap(startRect.y + deltaY);
-        nextWidth = snap(startRect.width - deltaX);
-        nextHeight = snap(startRect.height - deltaY);
-      }
-
-      if (handle === 'ne') {
-        nextY = snap(startRect.y + deltaY);
-        nextWidth = snap(startRect.width + deltaX);
-        nextHeight = snap(startRect.height - deltaY);
-      }
-
-      if (handle === 'sw') {
-        nextX = snap(startRect.x + deltaX);
-        nextWidth = snap(startRect.width - deltaX);
-        nextHeight = snap(startRect.height + deltaY);
-      }
-
-      if (handle === 'se') {
-        nextWidth = snap(startRect.width + deltaX);
-        nextHeight = snap(startRect.height + deltaY);
-      }
-
-      nextWidth = Math.max(MIN_SIZE, nextWidth);
-      nextHeight = Math.max(MIN_SIZE, nextHeight);
-      nextX = clamp(nextX, 0, CANVAS_WIDTH - nextWidth);
-      nextY = clamp(nextY, 0, CANVAS_HEIGHT - nextHeight);
-      nextWidth = clamp(nextWidth, MIN_SIZE, CANVAS_WIDTH - nextX);
-      nextHeight = clamp(nextHeight, MIN_SIZE, CANVAS_HEIGHT - nextY);
-
-      instance.x = nextX;
-      instance.y = nextY;
-      instance.width = nextWidth;
-      instance.height = nextHeight;
+    if (mode === 'rotate') {
+      const center = getCenter(instance);
+      const currentAngle = angleFromCenter({ x: mouse.x / scale, y: mouse.y / scale }, center);
+      const nextRotation = startRotation + ((currentAngle - startAngle) * 180 / Math.PI);
+      instance.rotation = Math.round(nextRotation);
     }
 
     updateSelectionInfo();
@@ -508,64 +798,206 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
     draw();
   }
 
-  function exportDocument() {
-    const instances = getSortedInstancesAsc().map(({ _order, ...instance }) => ({ ...instance }));
-    return {
-      version: state.document.version,
-      canvas: { ...state.document.canvas },
-      instances,
-    };
-  }
-
-  function emitChange() {
-    if (typeof onDocumentChange !== 'function') return;
-    onDocumentChange(exportDocument());
-  }
-
   function stopDrag() {
     if (!state.drag) return;
     state.drag = null;
-    setStatus(tr('editor.status.changesReady', 'Changes ready to export.'));
+    setStatus(tr('status.changesReady', 'Changes ready to export.'));
+    syncUi();
+    emitChange();
+  }
+
+  function updateCanvasCursor(mouse) {
+    if (state.drag?.mode === 'rotate') {
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    if (state.drag?.mode === 'move') {
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    const hit = findTopmostInstanceAt(mouse);
+    if (!hit) {
+      canvas.style.cursor = 'default';
+      return;
+    }
+
+    canvas.style.cursor = hit.mode === 'rotate' ? 'grab' : 'move';
+  }
+
+  function createSequence() {
+    const next = state.nextIds.sequence;
+    state.nextIds.sequence += 1;
+    const sequence = {
+      id: `sequence_${padId(next)}`,
+      name: sequenceName(next, ui),
+      frames: [makeFrame(state.nextIds.frame, ui)],
+    };
+    state.nextIds.frame += 1;
+    state.document.sequences.push(sequence);
+    state.selectedSequenceId = sequence.id;
+    state.selectedFrameId = sequence.frames[0].id;
+    state.selectedId = null;
+    setStatus(fmt(tr('status.sequenceCreated', 'Sequence created: {name}'), { name: sequence.name }));
+    syncUi();
+    emitChange();
+  }
+
+  function duplicateSequence() {
+    const sequence = getSelectedSequence();
+    if (!sequence) return;
+    const duplicated = clone(sequence);
+    duplicated.id = `sequence_${padId(state.nextIds.sequence)}`;
+    duplicated.name = duplicateName(sequence.name, ui);
+    state.nextIds.sequence += 1;
+    duplicated.frames = duplicated.frames.map((frame) => {
+      const nextFrame = { ...frame, id: `frame_${padId(state.nextIds.frame)}` };
+      state.nextIds.frame += 1;
+      return nextFrame;
+    });
+    const index = state.document.sequences.findIndex((item) => item.id === sequence.id);
+    state.document.sequences.splice(index + 1, 0, duplicated);
+    state.selectedSequenceId = duplicated.id;
+    state.selectedFrameId = duplicated.frames[0]?.id || null;
+    state.selectedId = duplicated.frames[0]?.instances[0]?.id || null;
+    setStatus(fmt(tr('status.sequenceDuplicated', 'Sequence duplicated: {name}'), { name: duplicated.name }));
+    syncUi();
+    emitChange();
+  }
+
+  function deleteSequence() {
+    if (state.document.sequences.length <= 1) {
+      setStatus(tr('status.sequenceDeleteBlocked', 'At least one sequence must remain.'));
+      return;
+    }
+    const sequence = getSelectedSequence();
+    if (!sequence) return;
+    state.document.sequences = state.document.sequences.filter((item) => item.id !== sequence.id);
+    selectSequence(state.document.sequences[0].id);
+    setStatus(fmt(tr('status.sequenceDeleted', 'Sequence deleted: {name}'), { name: sequence.name }));
+    syncUi();
+    emitChange();
+  }
+
+  function moveSequence(direction) {
+    const sequence = getSelectedSequence();
+    if (!sequence) return;
+    const index = state.document.sequences.findIndex((item) => item.id === sequence.id);
+    const target = direction === 'up' ? index - 1 : index + 1;
+    if (target < 0 || target >= state.document.sequences.length) return;
+    const [item] = state.document.sequences.splice(index, 1);
+    state.document.sequences.splice(target, 0, item);
+    setStatus(direction === 'up'
+      ? tr('status.sequenceMovedUp', 'Sequence moved up.')
+      : tr('status.sequenceMovedDown', 'Sequence moved down.'));
+    syncUi();
+    emitChange();
+  }
+
+  function createFrame() {
+    const sequence = getSelectedSequence();
+    if (!sequence) return;
+    const source = sequence.frames[sequence.frames.length - 1] || makeFrame(state.nextIds.frame, ui);
+    const frame = clone(source);
+    frame.id = `frame_${padId(state.nextIds.frame)}`;
+    frame.name = frameName(state.nextIds.frame, ui);
+    state.nextIds.frame += 1;
+    sequence.frames.push(frame);
+    state.selectedFrameId = frame.id;
+    state.selectedId = frame.instances[0]?.id || null;
+    setStatus(fmt(tr('status.frameCreated', 'Frame created: {name}'), { name: frame.name }));
+    syncUi();
+    emitChange();
+  }
+
+  function duplicateFrame() {
+    const sequence = getSelectedSequence();
+    const frame = getSelectedFrame();
+    if (!sequence || !frame) return;
+    const duplicated = clone(frame);
+    duplicated.id = `frame_${padId(state.nextIds.frame)}`;
+    duplicated.name = duplicateName(frame.name, ui);
+    state.nextIds.frame += 1;
+    const index = sequence.frames.findIndex((item) => item.id === frame.id);
+    sequence.frames.splice(index + 1, 0, duplicated);
+    state.selectedFrameId = duplicated.id;
+    state.selectedId = duplicated.instances[0]?.id || null;
+    setStatus(fmt(tr('status.frameDuplicated', 'Frame duplicated: {name}'), { name: duplicated.name }));
+    syncUi();
+    emitChange();
+  }
+
+  function deleteFrame() {
+    const sequence = getSelectedSequence();
+    const frame = getSelectedFrame();
+    if (!sequence || !frame) return;
+    if (sequence.frames.length <= 1) {
+      setStatus(tr('status.frameDeleteBlocked', 'At least one frame must remain in the sequence.'));
+      return;
+    }
+    sequence.frames = sequence.frames.filter((item) => item.id !== frame.id);
+    state.selectedFrameId = sequence.frames[0]?.id || null;
+    state.selectedId = sequence.frames[0]?.instances[0]?.id || null;
+    setStatus(fmt(tr('status.frameDeleted', 'Frame deleted: {name}'), { name: frame.name }));
+    syncUi();
+    emitChange();
+  }
+
+  function moveFrame(direction) {
+    const sequence = getSelectedSequence();
+    const frame = getSelectedFrame();
+    if (!sequence || !frame) return;
+    const index = sequence.frames.findIndex((item) => item.id === frame.id);
+    const target = direction === 'up' ? index - 1 : index + 1;
+    if (target < 0 || target >= sequence.frames.length) return;
+    const [item] = sequence.frames.splice(index, 1);
+    sequence.frames.splice(target, 0, item);
+    setStatus(direction === 'up'
+      ? tr('status.frameMovedUp', 'Frame moved up.')
+      : tr('status.frameMovedDown', 'Frame moved down.'));
     syncUi();
     emitChange();
   }
 
   function createInstance() {
-    const nextIndex = state.nextId;
-    state.nextId += 1;
+    const frame = getSelectedFrame();
+    if (!frame) return;
+    const next = state.nextIds.instance;
+    state.nextIds.instance += 1;
     const selected = getSelectedInstance();
     const x = selected ? snap(selected.x + 40) : DEFAULT_INSTANCE.x;
     const y = selected ? snap(selected.y + 40) : DEFAULT_INSTANCE.y;
-    const z = state.document.instances.length
-      ? Math.max(...state.document.instances.map((instance) => instance.z)) + 1
-      : DEFAULT_INSTANCE.z;
+    const z = frame.instances.length ? Math.max(...frame.instances.map((instance) => instance.z)) + 1 : 0;
 
     const instance = {
-      id: `instance_${String(nextIndex).padStart(3, '0')}`,
-      label: `${tr('editor.instancePrefix', 'Instance')} ${String(nextIndex).padStart(3, '0')}`,
+      id: `instance_${padId(next)}`,
+      label: instanceLabel(next, ui),
       notes: '',
       x: clamp(x, 0, CANVAS_WIDTH - DEFAULT_INSTANCE.width),
       y: clamp(y, 0, CANVAS_HEIGHT - DEFAULT_INSTANCE.height),
       width: DEFAULT_INSTANCE.width,
       height: DEFAULT_INSTANCE.height,
+      rotation: 0,
       z,
       color: DEFAULT_INSTANCE.color,
-      _order: nextIndex,
+      _order: next,
     };
 
-    state.document.instances.push(instance);
+    frame.instances.push(instance);
     state.selectedId = instance.id;
-    setStatus(fmt(tr('editor.status.instanceCreated', 'Instance created: {id}'), { id: instance.id }));
+    setStatus(fmt(tr('status.instanceCreated', 'Instance created: {id}'), { id: instance.id }));
     syncUi();
     emitChange();
   }
 
   function removeSelectedInstance() {
+    const frame = getSelectedFrame();
     const selected = getSelectedInstance();
-    if (!selected) return;
-    state.document.instances = state.document.instances.filter((instance) => instance.id !== selected.id);
-    state.selectedId = state.document.instances[0]?.id ?? null;
-    setStatus(fmt(tr('editor.status.instanceDeleted', 'Instance deleted: {id}'), { id: selected.id }));
+    if (!frame || !selected) return;
+    frame.instances = frame.instances.filter((instance) => instance.id !== selected.id);
+    state.selectedId = frame.instances[0]?.id || null;
+    setStatus(fmt(tr('status.instanceDeleted', 'Instance deleted: {id}'), { id: selected.id }));
     syncUi();
     emitChange();
   }
@@ -576,7 +1008,7 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
 
     if (key === 'label') {
       selected.label = String(rawValue || '').trim() || selected.id;
-      setStatus(fmt(tr('editor.status.labelUpdated', 'Label updated for {id}'), { id: selected.id }));
+      setStatus(fmt(tr('status.labelUpdated', 'Label updated for {id}'), { id: selected.id }));
       syncUi();
       emitChange();
       return;
@@ -584,7 +1016,7 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
 
     if (key === 'notes') {
       selected.notes = String(rawValue || '').slice(0, 4000);
-      setStatus(fmt(tr('editor.status.notesUpdated', 'Notes updated for {id}'), { id: selected.id }));
+      setStatus(fmt(tr('status.notesUpdated', 'Notes updated for {id}'), { id: selected.id }));
       syncUi();
       emitChange();
       return;
@@ -592,39 +1024,26 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
 
     if (key === 'color') {
       selected.color = String(rawValue || '').trim() || DEFAULT_INSTANCE.color;
-      setStatus(fmt(tr('editor.status.colorUpdated', 'Color updated for {id}'), { id: selected.id }));
+      setStatus(fmt(tr('status.colorUpdated', 'Color updated for {id}'), { id: selected.id }));
       syncUi();
       emitChange();
       return;
     }
 
-    const numericValue = Number(rawValue);
-    if (!Number.isFinite(numericValue)) {
+    const numeric = Number(rawValue);
+    if (!Number.isFinite(numeric)) {
       updatePropertyInputs();
       return;
     }
 
-    if (key === 'x') {
-      selected.x = clamp(snap(numericValue), 0, CANVAS_WIDTH - selected.width);
-    }
+    if (key === 'x') selected.x = clamp(snap(numeric), 0, CANVAS_WIDTH - selected.width);
+    if (key === 'y') selected.y = clamp(snap(numeric), 0, CANVAS_HEIGHT - selected.height);
+    if (key === 'width') selected.width = clamp(snap(numeric), MIN_SIZE, CANVAS_WIDTH - selected.x);
+    if (key === 'height') selected.height = clamp(snap(numeric), MIN_SIZE, CANVAS_HEIGHT - selected.y);
+    if (key === 'rotation') selected.rotation = toInt(numeric, 0);
+    if (key === 'z') selected.z = toInt(numeric, 0);
 
-    if (key === 'y') {
-      selected.y = clamp(snap(numericValue), 0, CANVAS_HEIGHT - selected.height);
-    }
-
-    if (key === 'width') {
-      selected.width = clamp(snap(numericValue), MIN_SIZE, CANVAS_WIDTH - selected.x);
-    }
-
-    if (key === 'height') {
-      selected.height = clamp(snap(numericValue), MIN_SIZE, CANVAS_HEIGHT - selected.y);
-    }
-
-    if (key === 'z') {
-      selected.z = Math.round(numericValue);
-    }
-
-    setStatus(fmt(tr('editor.status.propertyUpdated', 'Property {key} updated.'), { key }));
+    setStatus(fmt(tr('status.propertyUpdated', 'Property {key} updated.'), { key }));
     syncUi();
     emitChange();
   }
@@ -632,43 +1051,105 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
   function moveSelectedLayer(direction) {
     const selected = getSelectedInstance();
     if (!selected) return;
-
     const sorted = getSortedInstancesAsc();
-    const currentIndex = sorted.findIndex((instance) => instance.id === selected.id);
-    if (currentIndex === -1) return;
-
-    const targetIndex = direction === 'forward' ? currentIndex + 1 : currentIndex - 1;
+    const index = sorted.findIndex((instance) => instance.id === selected.id);
+    const targetIndex = direction === 'forward' ? index + 1 : index - 1;
     if (targetIndex < 0 || targetIndex >= sorted.length) return;
 
     const target = sorted[targetIndex];
-    const originalSelectedZ = selected.z;
-    const originalTargetZ = target.z;
-    const originalSelectedOrder = selected._order;
-    const originalTargetOrder = target._order;
+    const currentZ = selected.z;
+    const targetZ = target.z;
+    const currentOrder = selected._order;
+    const targetOrder = target._order;
 
-    selected.z = originalTargetZ;
-    target.z = originalSelectedZ;
-
-    if (originalSelectedZ === originalTargetZ) {
-      selected._order = originalTargetOrder;
-      target._order = originalSelectedOrder;
+    selected.z = targetZ;
+    target.z = currentZ;
+    if (currentZ === targetZ) {
+      selected._order = targetOrder;
+      target._order = currentOrder;
     }
 
     setStatus(direction === 'forward'
-      ? tr('editor.status.layerUp', 'Instance moved up.')
-      : tr('editor.status.layerDown', 'Instance moved down.'));
+      ? tr('status.layerUp', 'Instance moved up.')
+      : tr('status.layerDown', 'Instance moved down.'));
     syncUi();
     emitChange();
   }
 
-  function normalizeOrder() {
-    const sorted = getSortedInstancesAsc();
-    sorted.forEach((instance, index) => {
+  function sortLayersAsc() {
+    getSortedInstancesAsc().forEach((instance, index) => {
       instance._order = index + 1;
     });
-    setStatus(tr('editor.status.ordered', 'Internal order updated.'));
+    setStatus(tr('status.ordered', 'Internal order updated.'));
     syncUi();
     emitChange();
+  }
+
+  function isLikelyAnimationDocument(doc) {
+    return !!(
+      doc &&
+      typeof doc === 'object' &&
+      !Array.isArray(doc) &&
+      doc.canvas &&
+      typeof doc.canvas === 'object' &&
+      (Array.isArray(doc.sequences) || Array.isArray(doc.instances))
+    );
+  }
+
+  function replaceDocumentFromImport(parsed, statusTextValue) {
+    if (!isLikelyAnimationDocument(parsed)) {
+      setStatus(tr('status.importWrongFormat', 'The JSON does not contain a valid animation document.'));
+      return;
+    }
+    loadDocument(parsed, { status: statusTextValue || tr('status.imported', 'JSON imported successfully.') });
+  }
+
+  async function importJsonFile(file) {
+    if (!file) {
+      setStatus(tr('status.importCancelled', 'Import cancelled.'));
+      return;
+    }
+
+    try {
+      replaceDocumentFromImport(JSON.parse(await file.text()), tr('status.imported', 'JSON imported successfully.'));
+    } catch {
+      setStatus(tr('status.importInvalid', 'The JSON could not be imported.'));
+    } finally {
+      importFileInput.value = '';
+    }
+  }
+
+  function requestImportFile() {
+    const shouldReplace = window.confirm(tr(
+      'confirm.replaceDocument',
+      'Importing this JSON will replace the current animation in the open project. Continue?',
+    ));
+    if (!shouldReplace) {
+      setStatus(tr('status.importCancelled', 'Import cancelled.'));
+      return;
+    }
+    importFileInput.click();
+  }
+
+  function requestImportText() {
+    const shouldReplace = window.confirm(tr(
+      'confirm.replaceDocument',
+      'Importing this JSON will replace the current animation in the open project. Continue?',
+    ));
+    if (!shouldReplace) {
+      setStatus(tr('status.importCancelled', 'Import cancelled.'));
+      return;
+    }
+    openImportTextModal();
+  }
+
+  function importJsonText() {
+    try {
+      replaceDocumentFromImport(JSON.parse(importTextArea.value), tr('status.importedText', 'JSON text imported successfully.'));
+      closeImportTextModal();
+    } catch {
+      setStatus(tr('status.importInvalid', 'The JSON could not be imported.'));
+    }
   }
 
   function downloadJson() {
@@ -677,95 +1158,50 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'editor-layout.json';
+    link.download = 'animation-document.json';
     document.body.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    setStatus(tr('editor.status.exported', 'JSON exported as editor-layout.json'));
-  }
-
-  function isLikelyEditorDocument(doc) {
-    return !!(
-      doc &&
-      typeof doc === 'object' &&
-      !Array.isArray(doc) &&
-      doc.canvas &&
-      typeof doc.canvas === 'object' &&
-      Array.isArray(doc.instances)
-    );
-  }
-
-  async function importJsonFile(file) {
-    if (!file) {
-      setStatus(tr('editor.status.importCancelled', 'Import cancelled.'));
-      return;
-    }
-
-    try {
-      const raw = await file.text();
-      const parsed = JSON.parse(raw);
-
-      if (!isLikelyEditorDocument(parsed)) {
-        setStatus(tr('editor.status.importWrongFormat', 'The file does not contain a valid editor document.'));
-        return;
-      }
-
-      loadDocument(parsed, {
-        status: tr('editor.status.imported', 'JSON imported successfully.'),
-      });
-    } catch {
-      setStatus(tr('editor.status.importInvalid', 'The JSON could not be imported.'));
-    } finally {
-      importFileInput.value = '';
-    }
-  }
-
-  function requestImport() {
-    const shouldReplace = window.confirm(
-      tr(
-        'editor.confirm.replaceDocument',
-        'Importing this JSON will replace the current layout in the open project. Continue?',
-      ),
-    );
-
-    if (!shouldReplace) {
-      setStatus(tr('editor.status.importCancelled', 'Import cancelled.'));
-      return;
-    }
-
-    importFileInput.click();
+    setStatus(tr('status.exported', 'JSON exported as animation-document.json'));
   }
 
   async function copyJson() {
     try {
       await navigator.clipboard.writeText(JSON.stringify(exportDocument(), null, 2));
-      setStatus(tr('editor.status.copied', 'JSON copied to clipboard.'));
+      setStatus(tr('status.copied', 'JSON copied to clipboard.'));
     } catch {
-      setStatus(tr('editor.status.copyFailed', 'Could not copy the JSON.'));
+      setStatus(tr('status.copyFailed', 'Could not copy the JSON.'));
     }
   }
 
   function handlePointerDown(event) {
     const mouse = getMousePos(event);
     const hit = findTopmostInstanceAt(mouse);
-
     if (!hit) {
       state.selectedId = null;
-      setStatus(tr('editor.status.noSelection', 'No selection.'));
+      setStatus(tr('status.noSelection', 'No selection.'));
       syncUi();
       return;
     }
 
     state.selectedId = hit.instance.id;
     startDrag(hit.instance, hit.mode, hit.handle, mouse);
-    setStatus(fmt(tr('editor.status.selected', 'Selected {id}'), { id: hit.instance.id }));
+    setStatus(fmt(tr('status.selected', 'Selected {id}'), { id: hit.instance.id }));
     syncUi();
   }
 
   function handlePointerMove(event) {
+    const mouse = getMousePos(event);
+    updateCanvasCursor(mouse);
     if (!state.drag) return;
-    updateDrag(getMousePos(event));
+    updateDrag(mouse);
+  }
+
+  function handleGlobalKeydown(event) {
+    if (event.key === 'Escape' && !importTextModal.classList.contains('is-hidden')) {
+      closeImportTextModal();
+    }
   }
 
   function bindEvents() {
@@ -776,12 +1212,26 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
 
     createBtn.addEventListener('click', createInstance);
     deleteBtn.addEventListener('click', removeSelectedInstance);
-    importBtn.addEventListener('click', requestImport);
+    importBtn.addEventListener('click', requestImportFile);
+    importTextBtn.addEventListener('click', requestImportText);
     exportBtn.addEventListener('click', downloadJson);
     copyBtn.addEventListener('click', copyJson);
+
+    createSequenceBtn.addEventListener('click', createSequence);
+    duplicateSequenceBtn.addEventListener('click', duplicateSequence);
+    deleteSequenceBtn.addEventListener('click', deleteSequence);
+    moveSequenceUpBtn.addEventListener('click', () => moveSequence('up'));
+    moveSequenceDownBtn.addEventListener('click', () => moveSequence('down'));
+
+    createFrameBtn.addEventListener('click', createFrame);
+    duplicateFrameBtn.addEventListener('click', duplicateFrame);
+    deleteFrameBtn.addEventListener('click', deleteFrame);
+    moveFrameUpBtn.addEventListener('click', () => moveFrame('up'));
+    moveFrameDownBtn.addEventListener('click', () => moveFrame('down'));
+
     bringForwardBtn.addEventListener('click', () => moveSelectedLayer('forward'));
     sendBackwardBtn.addEventListener('click', () => moveSelectedLayer('backward'));
-    sortAscBtn.addEventListener('click', normalizeOrder);
+    sortAscBtn.addEventListener('click', sortLayersAsc);
 
     labelInput.addEventListener('input', (event) => updateSelectedProperty('label', event.target.value));
     notesInput.addEventListener('input', (event) => updateSelectedProperty('notes', event.target.value));
@@ -789,77 +1239,52 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
     yInput.addEventListener('change', (event) => updateSelectedProperty('y', event.target.value));
     widthInput.addEventListener('change', (event) => updateSelectedProperty('width', event.target.value));
     heightInput.addEventListener('change', (event) => updateSelectedProperty('height', event.target.value));
+    rotationInput.addEventListener('change', (event) => updateSelectedProperty('rotation', event.target.value));
     zInput.addEventListener('change', (event) => updateSelectedProperty('z', event.target.value));
     colorInput.addEventListener('input', (event) => updateSelectedProperty('color', event.target.value));
+
     importFileInput.addEventListener('change', (event) => {
       const [file] = event.target.files || [];
       importJsonFile(file);
     });
 
-    canvas.addEventListener('mousedown', handlePointerDown);
-    canvas.addEventListener('mousemove', handlePointerMove);
-    window.addEventListener('mouseup', stopDrag);
-    window.addEventListener('resize', resizeCanvas);
-
-    if (homeBtn && typeof onBack === 'function') {
-      homeBtn.addEventListener('click', () => onBack());
-    }
-  }
-
-  function normalizeIncomingDocument(doc) {
-    const base = createBlankDocument();
-    const incoming = doc && typeof doc === 'object' ? doc : {};
-    const canvasIncoming = incoming.canvas && typeof incoming.canvas === 'object' ? incoming.canvas : {};
-    const instancesIncoming = Array.isArray(incoming.instances) ? incoming.instances : [];
-
-    const instances = instancesIncoming.map((instance, index) => {
-      const item = instance && typeof instance === 'object' ? instance : {};
-      const id = String(item.id || `instance_${String(index + 1).padStart(3, '0')}`);
-      return {
-        id,
-        label: String(item.label || id),
-        notes: String(item.notes || ''),
-        x: Number.isFinite(Number(item.x)) ? Number(item.x) : DEFAULT_INSTANCE.x,
-        y: Number.isFinite(Number(item.y)) ? Number(item.y) : DEFAULT_INSTANCE.y,
-        width: Number.isFinite(Number(item.width)) ? Number(item.width) : DEFAULT_INSTANCE.width,
-        height: Number.isFinite(Number(item.height)) ? Number(item.height) : DEFAULT_INSTANCE.height,
-        z: Number.isFinite(Number(item.z)) ? Math.round(Number(item.z)) : DEFAULT_INSTANCE.z,
-        color: String(item.color || DEFAULT_INSTANCE.color),
-        _order: index + 1,
-      };
+    importTextConfirmBtn.addEventListener('click', importJsonText);
+    importTextCancelBtn.addEventListener('click', closeImportTextModal);
+    importTextModal.addEventListener('click', (event) => {
+      if (event.target?.dataset?.modalClose === 'true') {
+        closeImportTextModal();
+      }
     });
 
-    return {
-      version: Number.isFinite(Number(incoming.version)) ? Number(incoming.version) : base.version,
-      canvas: {
-        width: Number.isFinite(Number(canvasIncoming.width)) ? Number(canvasIncoming.width) : base.canvas.width,
-        height: Number.isFinite(Number(canvasIncoming.height)) ? Number(canvasIncoming.height) : base.canvas.height,
-        aspect: String(canvasIncoming.aspect || base.canvas.aspect),
-      },
-      instances,
-    };
+    canvas.addEventListener('mousedown', handlePointerDown);
+    canvas.addEventListener('mousemove', handlePointerMove);
+    canvas.addEventListener('mouseleave', () => {
+      if (!state.drag) {
+        canvas.style.cursor = 'default';
+      }
+    });
+    window.addEventListener('mouseup', stopDrag);
+    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('keydown', handleGlobalKeydown);
   }
 
   function loadDocument(doc, options = {}) {
-    state.document = normalizeIncomingDocument(doc);
-    state.selectedId = state.document.instances[0]?.id ?? null;
-    updateNextIdSeed();
-    setStatus(options.status || tr('editor.status.projectLoaded', 'Project loaded.'));
-    // If the editor was initialized while hidden, recompute now.
+    state.document = normalizeAnimationDocument(doc, ui);
+    updateNextIds();
+    state.selectedSequenceId = state.document.sequences[0]?.id || null;
+    state.selectedFrameId = state.document.sequences[0]?.frames[0]?.id || null;
+    state.selectedId = state.document.sequences[0]?.frames[0]?.instances[0]?.id || null;
+    setStatus(options.status || tr('status.projectLoaded', 'Project loaded.'));
     resizeCanvas();
     syncUi();
     emitChange();
   }
 
-  function newDocument() {
-    loadDocument(createBlankDocument());
-  }
-
   function init() {
-    updateNextIdSeed();
     bindEvents();
+    updateNextIds();
     resizeCanvas();
-    setStatus(tr('editor.status.ready', 'Editor ready.'));
+    setStatus(tr('status.ready', 'Editor ready.'));
     syncUi();
   }
 
@@ -867,7 +1292,6 @@ export function createEditor({ onBack, onDocumentChange, ui: initialUi = {} } = 
 
   return {
     loadDocument,
-    newDocument,
     exportDocument,
     setLocale,
     resize: () => {

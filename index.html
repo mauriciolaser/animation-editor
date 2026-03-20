@@ -3,22 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>perulainen | Layout Editor</title>
+    <title>perulainen | Animation Editor</title>
     <meta
       name="description"
-      content="Editor 2D para construir layouts exportables como JSON sobre un canvas 1920x1080."
+      content="Editor 2D para crear animaciones por secuencias y frames exportables como JSON sobre un canvas 1920x1080."
     />
     <meta
       name="keywords"
-      content="perulainen, layout editor, editor 2D, canvas, instancias, JSON, level editor"
+      content="perulainen, animation editor, frame editor, sequence editor, canvas, instances, JSON"
     />
     <meta name="author" content="perulainen" />
     <meta name="robots" content="index,follow" />
 
-    <meta property="og:title" content="perulainen | Layout Editor" />
+    <meta property="og:title" content="perulainen | Animation Editor" />
     <meta
       property="og:description"
-      content="Editor 2D para construir layouts exportables como JSON sobre un canvas 1920x1080."
+      content="Editor 2D para crear animaciones por secuencias y frames exportables como JSON sobre un canvas 1920x1080."
     />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="perulainen" />
@@ -26,10 +26,10 @@
     <meta property="og:image:type" content="image/webp" />
 
     <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="perulainen | Layout Editor" />
+    <meta name="twitter:title" content="perulainen | Animation Editor" />
     <meta
       name="twitter:description"
-      content="Editor 2D para construir layouts exportables como JSON sobre un canvas 1920x1080."
+      content="Editor 2D para crear animaciones por secuencias y frames exportables como JSON sobre un canvas 1920x1080."
     />
     <meta name="twitter:image" content="./banner.webp" />
 
@@ -42,7 +42,6 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./site.webmanifest" />
 
-    <!-- Google Analytics (GA4). GA_ID is injected during deploy. -->
     <script>
       (function () {
         const GA_ID = "__GA_ID__";
@@ -68,7 +67,7 @@
       <div class="topbar-brand">
         <img class="topbar-logo" src="./logo.png" alt="perulainen" />
         <div class="topbar-copy">
-          <div class="topbar-name" data-i18n="home.title">perulainen | Layout Editor</div>
+          <div class="topbar-name" data-i18n="home.title">perulainen | Animation Editor</div>
         </div>
       </div>
 
@@ -87,7 +86,7 @@
         <div class="toolbar home-actions">
           <label>
             <span data-i18n="home.newProjectLabel">Nuevo proyecto</span>
-            <input id="newProjectName" type="text" maxlength="80" placeholder="Ej. Landing V1" data-i18n-placeholder="home.newProjectPlaceholder" />
+            <input id="newProjectName" type="text" maxlength="80" placeholder="Ej. Walk Cycle" data-i18n-placeholder="home.newProjectPlaceholder" />
           </label>
           <button id="newProjectBtn" class="accent pill-btn" type="button" data-i18n="home.newProjectButton">Crear</button>
         </div>
@@ -100,6 +99,36 @@
     </div>
 
     <div id="editorView" class="app is-hidden">
+      <aside class="timeline-sidebar">
+        <section class="section">
+          <div class="section-head">
+            <h3 data-i18n="editor.sequencesHeading">Secuencias</h3>
+          </div>
+          <div class="selection-actions">
+            <button id="createSequenceBtn" class="accent pill-btn" type="button" data-i18n="editor.createSequenceButton">Nueva secuencia</button>
+            <button id="duplicateSequenceBtn" class="pill-btn" type="button" data-i18n="editor.duplicateSequenceButton">Duplicar</button>
+            <button id="deleteSequenceBtn" class="danger pill-btn" type="button" data-i18n="editor.deleteSequenceButton">Borrar</button>
+            <button id="moveSequenceUpBtn" class="pill-btn" type="button" data-i18n="editor.moveSequenceUpButton">Subir</button>
+            <button id="moveSequenceDownBtn" class="pill-btn" type="button" data-i18n="editor.moveSequenceDownButton">Bajar</button>
+          </div>
+          <div id="sequenceList" class="timeline-list"></div>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <h3 data-i18n="editor.framesHeading">Frames</h3>
+          </div>
+          <div class="selection-actions">
+            <button id="createFrameBtn" class="accent pill-btn" type="button" data-i18n="editor.createFrameButton">Nuevo frame</button>
+            <button id="duplicateFrameBtn" class="pill-btn" type="button" data-i18n="editor.duplicateFrameButton">Duplicar</button>
+            <button id="deleteFrameBtn" class="danger pill-btn" type="button" data-i18n="editor.deleteFrameButton">Borrar</button>
+            <button id="moveFrameUpBtn" class="pill-btn" type="button" data-i18n="editor.moveFrameUpButton">Subir</button>
+            <button id="moveFrameDownBtn" class="pill-btn" type="button" data-i18n="editor.moveFrameDownButton">Bajar</button>
+          </div>
+          <div id="frameList" class="timeline-list"></div>
+        </section>
+      </aside>
+
       <main class="stage">
         <div class="menu-bar">
           <div class="menu-center">
@@ -115,6 +144,7 @@
           <button id="createBtn" class="accent pill-btn" type="button" data-i18n="editor.createButton">Nueva instancia</button>
           <button id="deleteBtn" class="danger pill-btn" type="button" data-i18n="editor.deleteButton">Eliminar</button>
           <button id="importBtn" class="pill-btn" type="button" data-i18n="editor.importButton">Importar JSON</button>
+          <button id="importTextBtn" class="pill-btn" type="button" data-i18n="editor.importTextButton">Pegar JSON</button>
           <button id="exportBtn" class="pill-btn" type="button" data-i18n="editor.exportButton">Exportar JSON</button>
           <button id="copyBtn" class="primary pill-btn" type="button" data-i18n="editor.copyButton">Copiar JSON</button>
           <input id="importFileInput" type="file" accept=".json,application/json" hidden />
@@ -127,6 +157,8 @@
         <div class="stage-meta">
           <div class="meta-row">
             <span id="canvasMeta">Canvas: 1920 x 1080</span>
+            <span id="sequenceMeta">Secuencia: -</span>
+            <span id="frameMeta">Frame: -</span>
             <span id="instanceCountMeta">Instancias: 0</span>
             <span id="selectionMeta">Seleccionada: ninguna</span>
           </div>
@@ -154,6 +186,8 @@
             <div>-</div>
             <div data-i18n="editor.selection.height">Height</div>
             <div>-</div>
+            <div data-i18n="editor.selection.rotation">Rotation</div>
+            <div>-</div>
             <div data-i18n="editor.selection.z">Z</div>
             <div>-</div>
           </div>
@@ -161,13 +195,11 @@
 
         <section class="section">
           <h3 data-i18n="editor.propertiesHeading">Propiedades</h3>
-          <div class="field full">
-            <label class="field">
-              <span data-i18n="editor.fields.label">Label</span>
-              <input id="labelInput" type="text" maxlength="120" placeholder="Ej. Hero" data-i18n-placeholder="editor.placeholders.label" />
-            </label>
-          </div>
           <div class="field-grid">
+            <label class="field full">
+              <span data-i18n="editor.fields.label">Label</span>
+              <input id="labelInput" type="text" maxlength="120" placeholder="Ej. Character A" data-i18n-placeholder="editor.placeholders.label" />
+            </label>
             <label class="field">
               <span data-i18n="editor.fields.x">X</span>
               <input id="xInput" type="number" step="1" />
@@ -184,7 +216,11 @@
               <span data-i18n="editor.fields.height">Height</span>
               <input id="heightInput" type="number" step="1" min="10" />
             </label>
-            <label class="field full">
+            <label class="field">
+              <span data-i18n="editor.fields.rotation">Rotation</span>
+              <input id="rotationInput" type="number" step="1" />
+            </label>
+            <label class="field">
               <span data-i18n="editor.fields.z">Z Order</span>
               <input id="zInput" type="number" step="1" />
             </label>
@@ -194,9 +230,10 @@
             </label>
             <label class="field full">
               <span data-i18n="editor.fields.notes">Notas</span>
-              <textarea id="notesInput" rows="4" maxlength="4000" placeholder="Info para guiar a usuarios..." data-i18n-placeholder="editor.placeholders.notes"></textarea>
+              <textarea id="notesInput" rows="4" maxlength="4000" placeholder="Info de animacion..." data-i18n-placeholder="editor.placeholders.notes"></textarea>
             </label>
           </div>
+
           <div class="selection-actions" style="margin-top:12px;">
             <button id="bringForwardBtn" class="pill-btn" type="button" data-i18n="editor.bringForwardButton">Subir</button>
             <button id="sendBackwardBtn" class="pill-btn" type="button" data-i18n="editor.sendBackwardButton">Bajar</button>
@@ -213,12 +250,12 @@
 
         <section class="section">
           <h3 data-i18n="editor.shortcutsHeading">Atajos</h3>
-          <p class="hint" data-i18n="editor.shortcutsText">Click para seleccionar. Arrastrá para mover. Arrastrá los handles de las esquinas para cambiar width y height. El snap a grilla se aplica al mover y redimensionar.</p>
+          <p class="hint" data-i18n="editor.shortcutsText">Click para seleccionar. Arrastrá el cuerpo para mover. Arrastrá desde una esquina para rotar. La rotación tambien se puede editar desde el inspector.</p>
         </section>
 
         <section class="section">
           <h3 data-i18n="editor.jsonHeading">JSON</h3>
-          <p class="hint" data-i18n="editor.jsonText">Se exporta un único documento con `version`, `canvas` e `instances`, listo para reconstruir el layout luego. También podés importarlo desde otro equipo para reemplazar el layout actual del proyecto abierto.</p>
+          <p class="hint" data-i18n="editor.jsonText">Se exporta un documento con `version`, `canvas`, `sequences`, `frames` e `instances`. Podés importarlo desde archivo o pegando texto JSON.</p>
         </section>
       </aside>
     </div>
@@ -231,7 +268,24 @@
           <button id="aboutCloseBtn" class="pill-btn modal-close" type="button" data-i18n="about.closeButton">Cerrar</button>
         </div>
         <p class="modal-text" data-i18n="about.body">Hecho por perulainen.</p>
-        <a class="modal-link" href="https://github.com/mauriciolaser/layout-editor" target="_blank" rel="noreferrer" data-i18n="about.githubLabel">GitHub</a>
+        <a class="modal-link" href="https://github.com/mauriciolaser/animation-editor" target="_blank" rel="noreferrer" data-i18n="about.githubLabel">GitHub</a>
+      </div>
+    </div>
+
+    <div id="importTextModal" class="modal is-hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="importTextTitle">
+      <div class="modal-backdrop" data-modal-close="true"></div>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="importTextTitle" class="modal-title" data-i18n="editor.importTextHeading">Pegar JSON</h2>
+          <button id="importTextCancelBtn" class="pill-btn modal-close" type="button" data-i18n="editor.importTextCancelButton">Cancelar</button>
+        </div>
+        <label class="field full">
+          <span data-i18n="editor.importTextLabel">JSON del proyecto</span>
+          <textarea id="importTextArea" class="import-textarea" rows="12" data-i18n-placeholder="editor.importTextPlaceholder" placeholder="{ }"></textarea>
+        </label>
+        <div class="selection-actions" style="margin-top:12px;">
+          <button id="importTextConfirmBtn" class="accent pill-btn" type="button" data-i18n="editor.importTextConfirmButton">Importar texto</button>
+        </div>
       </div>
     </div>
 

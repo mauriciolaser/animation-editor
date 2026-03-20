@@ -1,11 +1,12 @@
-# Game Editor (Static)
+# Animation Editor (Static)
 
-Editor de instancias 2D (canvas `1920x1080`) exportable como JSON.
+Editor de animaciones 2D basado en `sequences` y `frames` sobre un canvas `1920x1080`, exportable como JSON.
 
 ## Estructura
 
-- `index.html`: UI del editor.
-- `editor/main.js`: logica del editor (estado, render, interaccion, export).
+- `index.html`: UI de Home y del editor.
+- `main.js`: shell de la app, proyectos, idioma y persistencia.
+- `editor/main.js`: logica del editor de animacion (estado, render, interaccion, import/export).
 - `planning/`: notas internas (no se deploya).
 
 ## Desarrollo local
@@ -29,6 +30,9 @@ Hay un workflow manual en GitHub Actions: `.github/workflows/deploy.yml`.
 Sube solo:
 
 - `index.html`
+- `main.js`
+- `styles.css`
+- `data/**`
 - `editor/**`
 
 No borra archivos remotos (`dangerous-clean-slate: false`).

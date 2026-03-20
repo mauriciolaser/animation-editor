@@ -1,7 +1,9 @@
-import { createBlankDocument, createEditor } from './editor/main.js';
+import { createBlankDocument, createEditor, normalizeAnimationDocument } from './editor/main.js';
 
-const STORAGE_KEY = 'perulainen.layoutEditor.projects.v1';
-const LANG_KEY = 'perulainen.layoutEditor.lang.v1';
+const STORAGE_KEY = 'perulainen.animationEditor.projects.v1';
+const LEGACY_STORAGE_KEY = 'perulainen.layoutEditor.projects.v1';
+const LANG_KEY = 'perulainen.animationEditor.lang.v1';
+const LEGACY_LANG_KEY = 'perulainen.layoutEditor.lang.v1';
 
 const els = {
   homeView: document.getElementById('homeView'),
@@ -23,11 +25,20 @@ let projects = loadProjects();
 let currentProjectId = null;
 let editor = null;
 
+function cloneDocument(doc) {
+  return JSON.parse(JSON.stringify(doc));
+}
+
 function loadProjects() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+
+    return parsed.map((project) => ({
+      ...project,
+      document: normalizeAnimationDocument(project?.document || project),
+    }));
   } catch {
     return [];
   }
@@ -150,7 +161,7 @@ function createProject(name) {
     id: makeProjectId(),
     name: String(name || '').trim() || t('home.defaultProjectName'),
     updatedAt: Date.now(),
-    document: createBlankDocument(),
+    document: createBlankDocument(uiCatalog?.[currentLang]?.editor),
   };
 
   saveProjects([project, ...projects]);
@@ -159,6 +170,21 @@ function createProject(name) {
 
 function deleteProject(id) {
   saveProjects(projects.filter((project) => project.id !== id));
+}
+
+function duplicateProject(id) {
+  const source = getProjectById(id);
+  if (!source) return null;
+
+  const project = {
+    id: makeProjectId(),
+    name: format(t('home.duplicateName'), { name: source.name }),
+    updatedAt: Date.now(),
+    document: cloneDocument(source.document),
+  };
+
+  saveProjects([project, ...projects]);
+  return project;
 }
 
 function renderProjectList() {
@@ -207,9 +233,19 @@ function renderProjectList() {
       renderProjectList();
     });
 
+    const duplicateBtn = document.createElement('button');
+    duplicateBtn.type = 'button';
+    duplicateBtn.className = 'pill-btn';
+    duplicateBtn.textContent = t('home.duplicateButton');
+    duplicateBtn.addEventListener('click', () => {
+      duplicateProject(project.id);
+      renderProjectList();
+    });
+
     main.appendChild(name);
     main.appendChild(meta);
     actions.appendChild(openBtn);
+    actions.appendChild(duplicateBtn);
     actions.appendChild(delBtn);
     row.appendChild(main);
     row.appendChild(actions);
@@ -301,6 +337,7 @@ function bindEvents() {
 
 async function init() {
   uiCatalog = await loadUiCatalog();
+  currentLang = localStorage.getItem(LANG_KEY) || localStorage.getItem(LEGACY_LANG_KEY) || currentLang;
   currentLang = uiCatalog[currentLang] ? currentLang : 'es';
 
   editor = createEditor({
