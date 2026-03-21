@@ -112,14 +112,21 @@
               <span data-i18n="editor.gridLabel">Grilla</span>
               <input id="gridInput" type="number" min="2" max="200" step="1" value="10" />
             </label>
-            <div class="tool-mode-group" role="group" aria-label="Selection mode">
-              <span class="tool-mode-label" data-i18n="editor.toolModeLabel">Modo</span>
-              <div class="tool-mode-buttons">
-                <button id="transformModeBtn" class="pill-btn tool-mode-btn is-active" type="button" data-tool-mode="transform" data-i18n="editor.transformModeButton" aria-pressed="true">Transformar</button>
-                <button id="rotateModeBtn" class="pill-btn tool-mode-btn" type="button" data-tool-mode="rotate" data-i18n="editor.rotateModeButton" aria-pressed="false">Rotar</button>
-              </div>
+          <div class="tool-mode-group" role="group" aria-label="Selection mode">
+            <span class="tool-mode-label" data-i18n="editor.toolModeLabel">Modo</span>
+            <div class="tool-mode-buttons">
+              <button id="transformModeBtn" class="pill-btn tool-mode-btn is-active" type="button" data-tool-mode="transform" data-i18n="editor.transformModeButton" aria-pressed="true">Transformar</button>
+              <button id="rotateModeBtn" class="pill-btn tool-mode-btn" type="button" data-tool-mode="rotate" data-i18n="editor.rotateModeButton" aria-pressed="false">Rotar</button>
             </div>
-            <button id="createBtn" class="accent pill-btn" type="button" data-i18n="editor.createButton">Nueva instancia</button>
+          </div>
+          <div class="tool-mode-group" role="group" aria-label="History">
+            <span class="tool-mode-label" data-i18n="editor.historyLabel">Historial</span>
+            <div class="tool-mode-buttons">
+              <button id="undoBtn" class="pill-btn tool-mode-btn" type="button" data-i18n="editor.undoButton">Undo</button>
+              <button id="redoBtn" class="pill-btn tool-mode-btn" type="button" data-i18n="editor.redoButton">Redo</button>
+            </div>
+          </div>
+          <button id="createBtn" class="accent pill-btn" type="button" data-i18n="editor.createButton">Nueva instancia</button>
             <button id="deleteBtn" class="danger pill-btn" type="button" data-i18n="editor.deleteButton">Eliminar</button>
             <button id="importBtn" class="pill-btn" type="button" data-i18n="editor.importButton">Importar JSON</button>
             <button id="importTextBtn" class="pill-btn" type="button" data-i18n="editor.importTextButton">Pegar JSON</button>

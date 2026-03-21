@@ -306,6 +306,11 @@ button.danger {
   color: var(--text);
 }
 
+.tool-mode-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .selection-actions button,
 .layer-actions button {
   flex: 1 1 128px;

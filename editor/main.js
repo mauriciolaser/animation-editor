@@ -192,6 +192,8 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   const gridInput = document.getElementById('gridInput');
   const transformModeBtn = document.getElementById('transformModeBtn');
   const rotateModeBtn = document.getElementById('rotateModeBtn');
+  const undoBtn = document.getElementById('undoBtn');
+  const redoBtn = document.getElementById('redoBtn');
   const createBtn = document.getElementById('createBtn');
   const deleteBtn = document.getElementById('deleteBtn');
   const importBtn = document.getElementById('importBtn');
@@ -246,6 +248,11 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     selectedId: null,
     drag: null,
     nextIds: { sequence: 2, frame: 2, instance: 1 },
+    history: {
+      undoStack: [],
+      redoStack: [],
+      isApplying: false,
+    },
   };
 
   function fmt(template, values = {}) {
@@ -284,6 +291,11 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
       button.classList.toggle('is-active', isActive);
       button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
     });
+  }
+
+  function syncHistoryButtons() {
+    if (undoBtn) undoBtn.disabled = state.history.undoStack.length === 0;
+    if (redoBtn) redoBtn.disabled = state.history.redoStack.length === 0;
   }
 
   function getGridSize() {
@@ -732,6 +744,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
 
   function syncUi() {
     syncInteractionModeButtons();
+    syncHistoryButtons();
     updateMeta();
     updateSelectionInfo();
     updatePropertyInputs();
@@ -827,7 +840,91 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
       ),
       anchorPoint,
       scale: getCanvasScale(),
+      historyBefore: beginHistoryCapture(),
     };
+  }
+
+  function createSelectionSnapshot() {
+    return {
+      selectedSequenceId: state.selectedSequenceId,
+      selectedFrameId: state.selectedFrameId,
+      selectedId: state.selectedId,
+    };
+  }
+
+  function createHistoryEntry() {
+    return {
+      document: exportDocument(),
+      selection: createSelectionSnapshot(),
+    };
+  }
+
+  function historyEntryKey(entry) {
+    return JSON.stringify(entry);
+  }
+
+  function beginHistoryCapture() {
+    if (state.history.isApplying) return null;
+    return createHistoryEntry();
+  }
+
+  function finalizeHistoryCapture(before) {
+    if (!before || state.history.isApplying) return;
+    const after = createHistoryEntry();
+    if (historyEntryKey(before) === historyEntryKey(after)) return;
+    state.history.undoStack.push(before);
+    if (state.history.undoStack.length > 100) {
+      state.history.undoStack.shift();
+    }
+    state.history.redoStack = [];
+  }
+
+  function restoreSelection(selection = {}) {
+    const sequence = state.document.sequences.find((item) => item.id === selection.selectedSequenceId) || state.document.sequences[0] || null;
+    state.selectedSequenceId = sequence?.id || null;
+
+    const frame = sequence?.frames.find((item) => item.id === selection.selectedFrameId) || sequence?.frames[0] || null;
+    state.selectedFrameId = frame?.id || null;
+
+    const instance = frame?.instances.find((item) => item.id === selection.selectedId) || frame?.instances[0] || null;
+    state.selectedId = instance?.id || null;
+  }
+
+  function applyHistoryEntry(entry, status) {
+    state.history.isApplying = true;
+    state.document = normalizeAnimationDocument(entry?.document, ui);
+    updateNextIds();
+    restoreSelection(entry?.selection);
+    state.history.isApplying = false;
+    setStatus(status);
+    syncUi();
+    emitChange();
+  }
+
+  function undo() {
+    if (!state.history.undoStack.length) {
+      setStatus(tr('status.nothingToUndo', 'There are no changes to undo.'));
+      syncUi();
+      return;
+    }
+
+    const current = createHistoryEntry();
+    const previous = state.history.undoStack.pop();
+    state.history.redoStack.push(current);
+    applyHistoryEntry(previous, tr('status.undoApplied', 'Change undone.'));
+  }
+
+  function redo() {
+    if (!state.history.redoStack.length) {
+      setStatus(tr('status.nothingToRedo', 'There are no changes to redo.'));
+      syncUi();
+      return;
+    }
+
+    const current = createHistoryEntry();
+    const next = state.history.redoStack.pop();
+    state.history.undoStack.push(current);
+    applyHistoryEntry(next, tr('status.redoApplied', 'Change restored.'));
   }
 
   function updateResizeDrag(instance, drag, mouse) {
@@ -908,8 +1005,10 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
 
   function stopDrag() {
     if (!state.drag) return;
+    const historyBefore = state.drag.historyBefore;
     state.drag = null;
     setStatus(tr('status.changesReady', 'Changes ready to export.'));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -940,6 +1039,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   }
 
   function createSequence() {
+    const historyBefore = beginHistoryCapture();
     const next = state.nextIds.sequence;
     state.nextIds.sequence += 1;
     const sequence = {
@@ -953,6 +1053,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     state.selectedFrameId = sequence.frames[0].id;
     state.selectedId = null;
     setStatus(fmt(tr('status.sequenceCreated', 'Sequence created: {name}'), { name: sequence.name }));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -960,6 +1061,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   function duplicateSequence() {
     const sequence = getSelectedSequence();
     if (!sequence) return;
+    const historyBefore = beginHistoryCapture();
     const duplicated = clone(sequence);
     duplicated.id = `sequence_${padId(state.nextIds.sequence)}`;
     duplicated.name = duplicateName(sequence.name, ui);
@@ -975,6 +1077,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     state.selectedFrameId = duplicated.frames[0]?.id || null;
     state.selectedId = duplicated.frames[0]?.instances[0]?.id || null;
     setStatus(fmt(tr('status.sequenceDuplicated', 'Sequence duplicated: {name}'), { name: duplicated.name }));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -986,9 +1089,11 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     }
     const sequence = getSelectedSequence();
     if (!sequence) return;
+    const historyBefore = beginHistoryCapture();
     state.document.sequences = state.document.sequences.filter((item) => item.id !== sequence.id);
     selectSequence(state.document.sequences[0].id);
     setStatus(fmt(tr('status.sequenceDeleted', 'Sequence deleted: {name}'), { name: sequence.name }));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -999,11 +1104,13 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     const index = state.document.sequences.findIndex((item) => item.id === sequence.id);
     const target = direction === 'up' ? index - 1 : index + 1;
     if (target < 0 || target >= state.document.sequences.length) return;
+    const historyBefore = beginHistoryCapture();
     const [item] = state.document.sequences.splice(index, 1);
     state.document.sequences.splice(target, 0, item);
     setStatus(direction === 'up'
       ? tr('status.sequenceMovedUp', 'Sequence moved up.')
       : tr('status.sequenceMovedDown', 'Sequence moved down.'));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -1011,6 +1118,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   function createFrame() {
     const sequence = getSelectedSequence();
     if (!sequence) return;
+    const historyBefore = beginHistoryCapture();
     const source = sequence.frames[sequence.frames.length - 1] || makeFrame(state.nextIds.frame, ui);
     const frame = clone(source);
     frame.id = `frame_${padId(state.nextIds.frame)}`;
@@ -1020,6 +1128,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     state.selectedFrameId = frame.id;
     state.selectedId = frame.instances[0]?.id || null;
     setStatus(fmt(tr('status.frameCreated', 'Frame created: {name}'), { name: frame.name }));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -1028,6 +1137,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     const sequence = getSelectedSequence();
     const frame = getSelectedFrame();
     if (!sequence || !frame) return;
+    const historyBefore = beginHistoryCapture();
     const duplicated = clone(frame);
     duplicated.id = `frame_${padId(state.nextIds.frame)}`;
     duplicated.name = duplicateName(frame.name, ui);
@@ -1037,6 +1147,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     state.selectedFrameId = duplicated.id;
     state.selectedId = duplicated.instances[0]?.id || null;
     setStatus(fmt(tr('status.frameDuplicated', 'Frame duplicated: {name}'), { name: duplicated.name }));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -1049,10 +1160,12 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
       setStatus(tr('status.frameDeleteBlocked', 'At least one frame must remain in the sequence.'));
       return;
     }
+    const historyBefore = beginHistoryCapture();
     sequence.frames = sequence.frames.filter((item) => item.id !== frame.id);
     state.selectedFrameId = sequence.frames[0]?.id || null;
     state.selectedId = sequence.frames[0]?.instances[0]?.id || null;
     setStatus(fmt(tr('status.frameDeleted', 'Frame deleted: {name}'), { name: frame.name }));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -1064,11 +1177,13 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     const index = sequence.frames.findIndex((item) => item.id === frame.id);
     const target = direction === 'up' ? index - 1 : index + 1;
     if (target < 0 || target >= sequence.frames.length) return;
+    const historyBefore = beginHistoryCapture();
     const [item] = sequence.frames.splice(index, 1);
     sequence.frames.splice(target, 0, item);
     setStatus(direction === 'up'
       ? tr('status.frameMovedUp', 'Frame moved up.')
       : tr('status.frameMovedDown', 'Frame moved down.'));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -1076,6 +1191,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   function createInstance() {
     const frame = getSelectedFrame();
     if (!frame) return;
+    const historyBefore = beginHistoryCapture();
     const next = state.nextIds.instance;
     state.nextIds.instance += 1;
     const selected = getSelectedInstance();
@@ -1100,6 +1216,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     frame.instances.push(instance);
     state.selectedId = instance.id;
     setStatus(fmt(tr('status.instanceCreated', 'Instance created: {id}'), { id: instance.id }));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -1108,9 +1225,11 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     const frame = getSelectedFrame();
     const selected = getSelectedInstance();
     if (!frame || !selected) return;
+    const historyBefore = beginHistoryCapture();
     frame.instances = frame.instances.filter((instance) => instance.id !== selected.id);
     state.selectedId = frame.instances[0]?.id || null;
     setStatus(fmt(tr('status.instanceDeleted', 'Instance deleted: {id}'), { id: selected.id }));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -1118,10 +1237,12 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   function updateSelectedProperty(key, rawValue) {
     const selected = getSelectedInstance();
     if (!selected) return;
+    const historyBefore = beginHistoryCapture();
 
     if (key === 'label') {
       selected.label = String(rawValue || '').trim() || selected.id;
       setStatus(fmt(tr('status.labelUpdated', 'Label updated for {id}'), { id: selected.id }));
+      finalizeHistoryCapture(historyBefore);
       syncUi();
       emitChange();
       return;
@@ -1130,6 +1251,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     if (key === 'notes') {
       selected.notes = String(rawValue || '').slice(0, 4000);
       setStatus(fmt(tr('status.notesUpdated', 'Notes updated for {id}'), { id: selected.id }));
+      finalizeHistoryCapture(historyBefore);
       syncUi();
       emitChange();
       return;
@@ -1138,6 +1260,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     if (key === 'color') {
       selected.color = String(rawValue || '').trim() || DEFAULT_INSTANCE.color;
       setStatus(fmt(tr('status.colorUpdated', 'Color updated for {id}'), { id: selected.id }));
+      finalizeHistoryCapture(historyBefore);
       syncUi();
       emitChange();
       return;
@@ -1157,6 +1280,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     if (key === 'z') selected.z = toInt(numeric, 0);
 
     setStatus(fmt(tr('status.propertyUpdated', 'Property {key} updated.'), { key }));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -1168,6 +1292,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     const index = sorted.findIndex((instance) => instance.id === selected.id);
     const targetIndex = direction === 'forward' ? index + 1 : index - 1;
     if (targetIndex < 0 || targetIndex >= sorted.length) return;
+    const historyBefore = beginHistoryCapture();
 
     const target = sorted[targetIndex];
     const currentZ = selected.z;
@@ -1185,15 +1310,18 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     setStatus(direction === 'forward'
       ? tr('status.layerUp', 'Instance moved up.')
       : tr('status.layerDown', 'Instance moved down.'));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
 
   function sortLayersAsc() {
+    const historyBefore = beginHistoryCapture();
     getSortedInstancesAsc().forEach((instance, index) => {
       instance._order = index + 1;
     });
     setStatus(tr('status.ordered', 'Internal order updated.'));
+    finalizeHistoryCapture(historyBefore);
     syncUi();
     emitChange();
   }
@@ -1214,7 +1342,12 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
       setStatus(tr('status.importWrongFormat', 'The JSON does not contain a valid animation document.'));
       return;
     }
-    loadDocument(parsed, { status: statusTextValue || tr('status.imported', 'JSON imported successfully.') });
+    const historyBefore = beginHistoryCapture();
+    loadDocument(parsed, {
+      status: statusTextValue || tr('status.imported', 'JSON imported successfully.'),
+      historyBefore,
+      resetHistory: false,
+    });
   }
 
   async function importJsonFile(file) {
@@ -1314,6 +1447,24 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   function handleGlobalKeydown(event) {
     if (event.key === 'Escape' && !importTextModal.classList.contains('is-hidden')) {
       closeImportTextModal();
+      return;
+    }
+
+    const isUndoShortcut = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z';
+    const isRedoShortcut = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'z';
+    const isImportModalOpen = !importTextModal.classList.contains('is-hidden');
+
+    if (isImportModalOpen) return;
+
+    if (isUndoShortcut) {
+      event.preventDefault();
+      undo();
+      return;
+    }
+
+    if (isRedoShortcut) {
+      event.preventDefault();
+      redo();
     }
   }
 
@@ -1325,6 +1476,8 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
 
     transformModeBtn.addEventListener('click', () => setInteractionMode('transform'));
     rotateModeBtn.addEventListener('click', () => setInteractionMode('rotate'));
+    undoBtn.addEventListener('click', undo);
+    redoBtn.addEventListener('click', redo);
     createBtn.addEventListener('click', createInstance);
     deleteBtn.addEventListener('click', removeSelectedInstance);
     importBtn.addEventListener('click', requestImportFile);
@@ -1390,6 +1543,12 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     state.selectedFrameId = state.document.sequences[0]?.frames[0]?.id || null;
     state.selectedId = state.document.sequences[0]?.frames[0]?.instances[0]?.id || null;
     state.interactionMode = 'transform';
+    if (options.resetHistory !== false) {
+      state.history.undoStack = [];
+      state.history.redoStack = [];
+    } else {
+      finalizeHistoryCapture(options.historyBefore);
+    }
     setStatus(options.status || tr('status.projectLoaded', 'Project loaded.'));
     resizeCanvas();
     syncUi();
