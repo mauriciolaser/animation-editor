@@ -177,10 +177,21 @@ function angleFromCenter(point, center) {
   return Math.atan2(point.y - center.y, point.x - center.x);
 }
 
+function rotateVector(vector, angle) {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return {
+    x: vector.x * cos - vector.y * sin,
+    y: vector.x * sin + vector.y * cos,
+  };
+}
+
 export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   const canvas = document.getElementById('editorCanvas');
   const ctx = canvas.getContext('2d');
   const gridInput = document.getElementById('gridInput');
+  const transformModeBtn = document.getElementById('transformModeBtn');
+  const rotateModeBtn = document.getElementById('rotateModeBtn');
   const createBtn = document.getElementById('createBtn');
   const deleteBtn = document.getElementById('deleteBtn');
   const importBtn = document.getElementById('importBtn');
@@ -228,6 +239,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   let ui = initialUi;
   const state = {
     grid: Number(gridInput?.value) || DEFAULT_GRID,
+    interactionMode: 'transform',
     document: createBlankDocument(initialUi),
     selectedSequenceId: 'sequence_001',
     selectedFrameId: 'frame_001',
@@ -251,6 +263,27 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   function setLocale(nextUi) {
     ui = nextUi || ui;
     syncUi();
+  }
+
+  function setInteractionMode(mode, options = {}) {
+    const nextMode = mode === 'rotate' ? 'rotate' : 'transform';
+    if (state.interactionMode === nextMode) return;
+    state.interactionMode = nextMode;
+    if (!options.silent) {
+      setStatus(nextMode === 'rotate'
+        ? tr('status.modeRotate', 'Rotate mode active.')
+        : tr('status.modeTransform', 'Transform mode active.'));
+    }
+    syncUi();
+  }
+
+  function syncInteractionModeButtons() {
+    [transformModeBtn, rotateModeBtn].forEach((button) => {
+      if (!button) return;
+      const isActive = button.dataset.toolMode === state.interactionMode;
+      button.classList.toggle('is-active', isActive);
+      button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
   }
 
   function getGridSize() {
@@ -413,12 +446,16 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     }));
 
     ctx.save();
-    ctx.fillStyle = 'rgba(232, 191, 82, 0.98)';
+    ctx.fillStyle = state.interactionMode === 'rotate' ? 'rgba(60, 130, 246, 0.95)' : 'rgba(232, 191, 82, 0.98)';
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
     ctx.lineWidth = 1;
     handles.forEach((handle) => {
       ctx.beginPath();
-      ctx.rect(handle.x - half, handle.y - half, HANDLE_SIZE, HANDLE_SIZE);
+      if (state.interactionMode === 'rotate') {
+        ctx.arc(handle.x, handle.y, half, 0, Math.PI * 2);
+      } else {
+        ctx.rect(handle.x - half, handle.y - half, HANDLE_SIZE, HANDLE_SIZE);
+      }
       ctx.fill();
       ctx.stroke();
     });
@@ -694,6 +731,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   }
 
   function syncUi() {
+    syncInteractionModeButtons();
     updateMeta();
     updateSelectionInfo();
     updatePropertyInputs();
@@ -706,6 +744,19 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   function getMousePos(event) {
     const rect = canvas.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  function getHandleOppositeName(handle) {
+    return {
+      nw: 'se',
+      ne: 'sw',
+      se: 'nw',
+      sw: 'ne',
+    }[handle] || 'se';
+  }
+
+  function getHandleCursor(handle) {
+    return handle === 'nw' || handle === 'se' ? 'nwse-resize' : 'nesw-resize';
   }
 
   function hitTestHandle(instance, mouse, scale) {
@@ -743,7 +794,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
 
     for (const instance of sorted) {
       const handle = hitTestHandle(instance, mouse, scale);
-      if (handle) return { instance, mode: 'rotate', handle: handle.name };
+      if (handle) return { instance, mode: state.interactionMode, handle: handle.name };
     }
 
     for (const instance of sorted) {
@@ -756,6 +807,13 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
   }
 
   function startDrag(instance, mode, handle, mouse) {
+    const oppositeHandle = getHandleOppositeName(handle);
+    const corners = getCorners(instance);
+    const handleNames = ['nw', 'ne', 'se', 'sw'];
+    const anchorPoint = handle
+      ? corners[handleNames.indexOf(oppositeHandle)]
+      : null;
+
     state.drag = {
       instanceId: instance.id,
       mode,
@@ -767,8 +825,54 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
         { x: mouse.x / getCanvasScale(), y: mouse.y / getCanvasScale() },
         getCenter(instance),
       ),
+      anchorPoint,
       scale: getCanvasScale(),
     };
+  }
+
+  function updateResizeDrag(instance, drag, mouse) {
+    const angle = (drag.startRotation || 0) * Math.PI / 180;
+    const anchor = drag.anchorPoint;
+    if (!anchor || !drag.handle) return;
+
+    const pointer = { x: mouse.x / drag.scale, y: mouse.y / drag.scale };
+    const localPointer = rotatePoint(pointer, anchor, -angle);
+
+    let width = drag.startRect.width;
+    let height = drag.startRect.height;
+
+    if (drag.handle === 'nw' || drag.handle === 'sw') {
+      width = snap(anchor.x - localPointer.x);
+    } else {
+      width = snap(localPointer.x - anchor.x);
+    }
+
+    if (drag.handle === 'nw' || drag.handle === 'ne') {
+      height = snap(anchor.y - localPointer.y);
+    } else {
+      height = snap(localPointer.y - anchor.y);
+    }
+
+    width = clamp(width, MIN_SIZE, CANVAS_WIDTH);
+    height = clamp(height, MIN_SIZE, CANVAS_HEIGHT);
+
+    const anchorVectorByHandle = {
+      nw: { x: -width / 2, y: -height / 2 },
+      ne: { x: width / 2, y: -height / 2 },
+      se: { x: width / 2, y: height / 2 },
+      sw: { x: -width / 2, y: height / 2 },
+    };
+    const anchorVector = anchorVectorByHandle[getHandleOppositeName(drag.handle)];
+    const rotatedAnchorVector = rotateVector(anchorVector, angle);
+    const center = {
+      x: anchor.x - rotatedAnchorVector.x,
+      y: anchor.y - rotatedAnchorVector.y,
+    };
+
+    instance.width = width;
+    instance.height = height;
+    instance.x = clamp(snap(center.x - width / 2), 0, CANVAS_WIDTH - width);
+    instance.y = clamp(snap(center.y - height / 2), 0, CANVAS_HEIGHT - height);
   }
 
   function updateDrag(mouse) {
@@ -776,7 +880,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     const instance = getSelectedInstance();
     if (!instance) return;
 
-    const { startMouse, startRect, mode, handle, scale, startRotation, startAngle } = state.drag;
+    const { startMouse, startRect, mode, scale, startRotation, startAngle } = state.drag;
     const deltaX = (mouse.x - startMouse.x) / scale;
     const deltaY = (mouse.y - startMouse.y) / scale;
 
@@ -790,6 +894,10 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
       const currentAngle = angleFromCenter({ x: mouse.x / scale, y: mouse.y / scale }, center);
       const nextRotation = startRotation + ((currentAngle - startAngle) * 180 / Math.PI);
       instance.rotation = Math.round(nextRotation);
+    }
+
+    if (mode === 'transform') {
+      updateResizeDrag(instance, state.drag, mouse);
     }
 
     updateSelectionInfo();
@@ -812,7 +920,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
       return;
     }
 
-    if (state.drag?.mode === 'move') {
+    if (state.drag?.mode === 'move' || state.drag?.mode === 'transform') {
       canvas.style.cursor = 'grabbing';
       return;
     }
@@ -820,6 +928,11 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     const hit = findTopmostInstanceAt(mouse);
     if (!hit) {
       canvas.style.cursor = 'default';
+      return;
+    }
+
+    if (hit.handle && hit.mode === 'transform') {
+      canvas.style.cursor = getHandleCursor(hit.handle);
       return;
     }
 
@@ -1210,6 +1323,8 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
       draw();
     });
 
+    transformModeBtn.addEventListener('click', () => setInteractionMode('transform'));
+    rotateModeBtn.addEventListener('click', () => setInteractionMode('rotate'));
     createBtn.addEventListener('click', createInstance);
     deleteBtn.addEventListener('click', removeSelectedInstance);
     importBtn.addEventListener('click', requestImportFile);
@@ -1274,6 +1389,7 @@ export function createEditor({ onDocumentChange, ui: initialUi = {} } = {}) {
     state.selectedSequenceId = state.document.sequences[0]?.id || null;
     state.selectedFrameId = state.document.sequences[0]?.frames[0]?.id || null;
     state.selectedId = state.document.sequences[0]?.frames[0]?.instances[0]?.id || null;
+    state.interactionMode = 'transform';
     setStatus(options.status || tr('status.projectLoaded', 'Project loaded.'));
     resizeCanvas();
     syncUi();

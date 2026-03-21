@@ -99,72 +99,83 @@
     </div>
 
     <div id="editorView" class="app is-hidden">
-      <aside class="timeline-sidebar">
-        <section class="section">
-          <div class="section-head">
-            <h3 data-i18n="editor.sequencesHeading">Secuencias</h3>
+      <div class="editor-main-column">
+        <main class="stage">
+          <div class="menu-bar">
+            <div class="menu-center">
+              <div id="projectTitle" class="project-badge">Proyecto</div>
+            </div>
           </div>
-          <div class="selection-actions">
-            <button id="createSequenceBtn" class="accent pill-btn" type="button" data-i18n="editor.createSequenceButton">Nueva secuencia</button>
-            <button id="duplicateSequenceBtn" class="pill-btn" type="button" data-i18n="editor.duplicateSequenceButton">Duplicar</button>
-            <button id="deleteSequenceBtn" class="danger pill-btn" type="button" data-i18n="editor.deleteSequenceButton">Borrar</button>
-            <button id="moveSequenceUpBtn" class="pill-btn" type="button" data-i18n="editor.moveSequenceUpButton">Subir</button>
-            <button id="moveSequenceDownBtn" class="pill-btn" type="button" data-i18n="editor.moveSequenceDownButton">Bajar</button>
-          </div>
-          <div id="sequenceList" class="timeline-list"></div>
-        </section>
 
-        <section class="section">
-          <div class="section-head">
-            <h3 data-i18n="editor.framesHeading">Frames</h3>
+          <div class="toolbar">
+            <label>
+              <span data-i18n="editor.gridLabel">Grilla</span>
+              <input id="gridInput" type="number" min="2" max="200" step="1" value="10" />
+            </label>
+            <div class="tool-mode-group" role="group" aria-label="Selection mode">
+              <span class="tool-mode-label" data-i18n="editor.toolModeLabel">Modo</span>
+              <div class="tool-mode-buttons">
+                <button id="transformModeBtn" class="pill-btn tool-mode-btn is-active" type="button" data-tool-mode="transform" data-i18n="editor.transformModeButton" aria-pressed="true">Transformar</button>
+                <button id="rotateModeBtn" class="pill-btn tool-mode-btn" type="button" data-tool-mode="rotate" data-i18n="editor.rotateModeButton" aria-pressed="false">Rotar</button>
+              </div>
+            </div>
+            <button id="createBtn" class="accent pill-btn" type="button" data-i18n="editor.createButton">Nueva instancia</button>
+            <button id="deleteBtn" class="danger pill-btn" type="button" data-i18n="editor.deleteButton">Eliminar</button>
+            <button id="importBtn" class="pill-btn" type="button" data-i18n="editor.importButton">Importar JSON</button>
+            <button id="importTextBtn" class="pill-btn" type="button" data-i18n="editor.importTextButton">Pegar JSON</button>
+            <button id="exportBtn" class="pill-btn" type="button" data-i18n="editor.exportButton">Exportar JSON</button>
+            <button id="copyBtn" class="primary pill-btn" type="button" data-i18n="editor.copyButton">Copiar JSON</button>
+            <input id="importFileInput" type="file" accept=".json,application/json" hidden />
           </div>
-          <div class="selection-actions">
-            <button id="createFrameBtn" class="accent pill-btn" type="button" data-i18n="editor.createFrameButton">Nuevo frame</button>
-            <button id="duplicateFrameBtn" class="pill-btn" type="button" data-i18n="editor.duplicateFrameButton">Duplicar</button>
-            <button id="deleteFrameBtn" class="danger pill-btn" type="button" data-i18n="editor.deleteFrameButton">Borrar</button>
-            <button id="moveFrameUpBtn" class="pill-btn" type="button" data-i18n="editor.moveFrameUpButton">Subir</button>
-            <button id="moveFrameDownBtn" class="pill-btn" type="button" data-i18n="editor.moveFrameDownButton">Bajar</button>
+
+          <div class="canvas-wrap">
+            <canvas id="editorCanvas" width="960" height="540"></canvas>
           </div>
-          <div id="frameList" class="timeline-list"></div>
-        </section>
-      </aside>
 
-      <main class="stage">
-        <div class="menu-bar">
-          <div class="menu-center">
-            <div id="projectTitle" class="project-badge">Proyecto</div>
+          <div class="stage-meta">
+            <div class="meta-row">
+              <span id="canvasMeta">Canvas: 1920 x 1080</span>
+              <span id="sequenceMeta">Secuencia: -</span>
+              <span id="frameMeta">Frame: -</span>
+              <span id="instanceCountMeta">Instancias: 0</span>
+              <span id="selectionMeta">Seleccionada: ninguna</span>
+            </div>
+            <div class="status" id="statusText">Editor listo.</div>
           </div>
-        </div>
+        </main>
 
-        <div class="toolbar">
-          <label>
-            <span data-i18n="editor.gridLabel">Grilla</span>
-            <input id="gridInput" type="number" min="2" max="200" step="1" value="10" />
-          </label>
-          <button id="createBtn" class="accent pill-btn" type="button" data-i18n="editor.createButton">Nueva instancia</button>
-          <button id="deleteBtn" class="danger pill-btn" type="button" data-i18n="editor.deleteButton">Eliminar</button>
-          <button id="importBtn" class="pill-btn" type="button" data-i18n="editor.importButton">Importar JSON</button>
-          <button id="importTextBtn" class="pill-btn" type="button" data-i18n="editor.importTextButton">Pegar JSON</button>
-          <button id="exportBtn" class="pill-btn" type="button" data-i18n="editor.exportButton">Exportar JSON</button>
-          <button id="copyBtn" class="primary pill-btn" type="button" data-i18n="editor.copyButton">Copiar JSON</button>
-          <input id="importFileInput" type="file" accept=".json,application/json" hidden />
-        </div>
+        <aside class="timeline-sidebar">
+          <div class="timeline-row">
+            <section class="section">
+              <div class="section-head">
+                <h3 data-i18n="editor.sequencesHeading">Secuencias</h3>
+              </div>
+              <div class="selection-actions">
+                <button id="createSequenceBtn" class="accent pill-btn" type="button" data-i18n="editor.createSequenceButton">Nueva secuencia</button>
+                <button id="duplicateSequenceBtn" class="pill-btn" type="button" data-i18n="editor.duplicateSequenceButton">Duplicar</button>
+                <button id="deleteSequenceBtn" class="danger pill-btn" type="button" data-i18n="editor.deleteSequenceButton">Borrar</button>
+                <button id="moveSequenceUpBtn" class="pill-btn" type="button" data-i18n="editor.moveSequenceUpButton">Subir</button>
+                <button id="moveSequenceDownBtn" class="pill-btn" type="button" data-i18n="editor.moveSequenceDownButton">Bajar</button>
+              </div>
+              <div id="sequenceList" class="timeline-list"></div>
+            </section>
 
-        <div class="canvas-wrap">
-          <canvas id="editorCanvas" width="960" height="540"></canvas>
-        </div>
-
-        <div class="stage-meta">
-          <div class="meta-row">
-            <span id="canvasMeta">Canvas: 1920 x 1080</span>
-            <span id="sequenceMeta">Secuencia: -</span>
-            <span id="frameMeta">Frame: -</span>
-            <span id="instanceCountMeta">Instancias: 0</span>
-            <span id="selectionMeta">Seleccionada: ninguna</span>
+            <section class="section">
+              <div class="section-head">
+                <h3 data-i18n="editor.framesHeading">Frames</h3>
+              </div>
+              <div class="selection-actions">
+                <button id="createFrameBtn" class="accent pill-btn" type="button" data-i18n="editor.createFrameButton">Nuevo frame</button>
+                <button id="duplicateFrameBtn" class="pill-btn" type="button" data-i18n="editor.duplicateFrameButton">Duplicar</button>
+                <button id="deleteFrameBtn" class="danger pill-btn" type="button" data-i18n="editor.deleteFrameButton">Borrar</button>
+                <button id="moveFrameUpBtn" class="pill-btn" type="button" data-i18n="editor.moveFrameUpButton">Subir</button>
+                <button id="moveFrameDownBtn" class="pill-btn" type="button" data-i18n="editor.moveFrameDownButton">Bajar</button>
+              </div>
+              <div id="frameList" class="timeline-list"></div>
+            </section>
           </div>
-          <div class="status" id="statusText">Editor listo.</div>
-        </div>
-      </main>
+        </aside>
+      </div>
 
       <aside class="sidebar">
         <section class="section">
@@ -258,6 +269,7 @@
           <p class="hint" data-i18n="editor.jsonText">Se exporta un documento con `version`, `canvas`, `sequences`, `frames` e `instances`. Podés importarlo desde archivo o pegando texto JSON.</p>
         </section>
       </aside>
+
     </div>
 
     <div id="aboutModal" class="modal is-hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="aboutTitle">
